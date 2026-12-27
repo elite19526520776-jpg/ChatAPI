@@ -1,8 +1,6 @@
 import SwiftUI
-import UIKit
 
-// Gesture updates stay in this modifier. The transcript, draft and history
-// collection remain in place while the compositor changes the reveal.
+// Only this layer follows the finger. The message feed keeps its identity.
 struct HistoryReveal: ViewModifier {
     static let edgeWidth: CGFloat = 26
     let state: ChatState
@@ -14,10 +12,11 @@ struct HistoryReveal: ViewModifier {
     @State private var width: CGFloat = 1
     @State private var pan = Pan.idle
     @State private var meter = RevealMeter()
+    @State private var settling = false
     @GestureState private var touching = false
 
     private enum Pan {
-        case idle, ignore, tracking(CGFloat)
+        case idle, ignore, tracking(origin: CGFloat, direction: CGFloat)
         var active: Bool {
             if case .tracking = self { return true }
             return false
@@ -27,71 +26,72 @@ struct HistoryReveal: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { width = max(1,$0) }
-            .accessibilityHidden(presented || pan.active)
+            .accessibilityHidden(mounted || presented)
             .overlay {
                 if mounted {
                     ZStack {
                         Color.clear.contentShape(Rectangle())
                         HistoryLayers(progress:fraction,meter:meter,panel:SidePanel())
-                            .allowsHitTesting(presented && !pan.active)
+                            .allowsHitTesting(presented && !pan.active && !settling)
                     }
-                    .accessibilityHidden(!presented || pan.active)
+                    .accessibilityHidden(!presented || pan.active || settling)
                     .accessibilityAction(.escape) { presented = false }
                     .transition(.identity)
                     .onAppear {
-                        // A menu button mounts the layers at zero before animating.
-                        if presented && !pan.active { settle(true) }
+                        if presented && !pan.active && !settling { settle(true) }
                     }
                 }
             }
             .contentShape(Rectangle())
             .simultaneousGesture(drag)
             .onChange(of:presented,initial:true) { _,show in
-                if pan.active { resetPan() }
+                pan = .idle
                 if show && !mounted { mounted = true }
                 else if mounted { settle(show) }
             }
-            .onChange(of:touching) { _,active in
-                // Scroll recognizers and system interruptions can cancel a pan
-                // without delivering onEnded.
-                if !active { cancelPan() }
+            .onChange(of:touching) { _,active in if !active { cancelPan() } }
+            .onChange(of:enabled) { _,allowed in
+                if !allowed && mounted { finish(presented) }
             }
-            .onChange(of:enabled) { _,allowed in if !allowed { cancelPan() } }
-            .onDisappear { cancelPan() }
+            .onDisappear { finish(presented) }
     }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance:6,coordinateSpace:.global)
-            .updating($touching) { _,active,_ in if !active { active = true } }
+            .updating($touching) { _,active,_ in active = true }
             .onChanged { value in
                 guard enabled else { return }
                 let dx = value.translation.width
                 if case .idle = pan {
-                    let start = mounted ? meter.displayed : 0
-                    let interrupted = start > 0 && start < 1
                     let fromEdge = value.startLocation.x <= Self.edgeWidth && dx > 0
                     guard abs(dx) > abs(value.translation.height) * 1.25,
-                          interrupted || (presented ? dx < 0 : fromEdge) else {
+                          presented || (mounted && settling) || fromEdge else {
                         pan = .ignore
                         return
                     }
-                    pan = .tracking(start)
+                    let start = mounted ? (settling ? meter.displayed : fraction) : 0
+                    // Lock direction once. Reversing the same gesture undoes it.
+                    let sign: CGFloat = presented && dx > 0 ? -1 : 1
+                    meter.revision &+= 1
+                    settling = false
+                    pan = .tracking(origin:start,direction:sign)
                     state.trackingHistory = true
                     mounted = true
                 }
-                guard case let .tracking(origin) = pan else { return }
+                guard case let .tracking(origin,sign) = pan else { return }
                 var transaction = Transaction(animation:nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
-                    fraction = bounded(origin + dx / width)
+                    fraction = bounded(origin + sign * dx / width)
+                    meter.displayed = fraction
                 }
             }
             .onEnded { value in
-                guard enabled,case let .tracking(origin) = pan else { cancelPan(); return }
-                resetPan()
+                guard enabled,case let .tracking(origin,sign) = pan else { cancelPan(); return }
+                pan = .idle
                 let x = value.translation.width
-                let current = bounded(origin + x / width)
-                let momentum = (value.predictedEndTranslation.width - x) * 0.45 / width
+                let current = bounded(origin + sign * x / width)
+                let momentum = sign * (value.predictedEndTranslation.width - x) * 0.45 / width
                 let projection = current + min(0.40,max(-0.40,momentum))
                 let open = projection >= (presented ? 0.58 : 0.42)
                 if open == presented { settle(open) }
@@ -99,37 +99,50 @@ struct HistoryReveal: ViewModifier {
             }
     }
 
-    private func resetPan() {
-        pan = .idle
-        state.trackingHistory = false
-    }
-
     private func cancelPan() {
         let moving = pan.active
-        resetPan()
+        pan = .idle
         if moving { settle(presented) }
     }
 
-    private func settle(_ show: Bool) {
-        let motion: Animation = reduce ? .easeOut(duration:0.13) : .smooth(duration:0.27)
-        withAnimation(motion,completionCriteria:.removed) {
+    private func finish(_ show: Bool) {
+        meter.revision &+= 1
+        var transaction = Transaction(animation:nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            pan = .idle
+            settling = false
             fraction = show ? 1 : 0
+            meter.displayed = fraction
+            mounted = show
+            state.trackingHistory = false
+        }
+    }
+
+    private func settle(_ show: Bool) {
+        let target: CGFloat = show ? 1 : 0
+        let remaining = abs(target - (settling ? meter.displayed : fraction))
+        guard enabled, remaining > 0.001 else { finish(show); return }
+        meter.revision &+= 1
+        let revision = meter.revision
+        state.trackingHistory = true
+        settling = true
+        let duration = reduce ? 0.10 : (show ? 0.23 : 0.16) * max(0.4,Double(remaining))
+        withAnimation(.easeOut(duration:duration),completionCriteria:.logicallyComplete) {
+            fraction = target
         } completion: {
-            // A new drag may have interrupted the previous closing animation.
-            if !show && !presented && !pan.active && fraction == 0 {
-                mounted = false
-                meter.displayed = 0
-            }
+            guard revision == meter.revision, presented == show, !pan.active else { return }
+            finish(show)
         }
     }
 }
 
 private func bounded(_ value: CGFloat) -> CGFloat { min(1,max(0,value)) }
 
-// Non-publishing readback lets a second touch take over a settling animation
-// from what is on screen, without a second SwiftUI layout for every frame.
+// Presentation readback for a new swipe that interrupts a settle.
 private final class RevealMeter {
     var displayed: CGFloat = 0
+    var revision: UInt = 0
 }
 
 private struct HistoryLayers: View, Animatable {
@@ -142,92 +155,37 @@ private struct HistoryLayers: View, Animatable {
 
     var animatableData: CGFloat {
         get { progress }
-        set { progress = newValue }
+        set {
+            progress = newValue
+            meter.displayed = bounded(newValue)
+        }
     }
 
     var body: some View {
         let p = bounded(progress)
         let edge = 1.42 * p - 0.42
         let stronger = contrast == .increased
+        let reveal = LinearGradient(colors:[.black,.black.opacity(0.84),.clear],
+                                    startPoint:UnitPoint(x:edge,y:0.5),
+                                    endPoint:UnitPoint(x:edge + 0.42,y:0.5))
         ZStack {
-            HistoryBlur(amount:p,solid:solid,meter:meter)
-                .ignoresSafeArea().allowsHitTesting(false)
-            LinearGradient(colors:[
-                Color.paper.opacity(solid ? 1 : (stronger ? 0.94 : 0.76)),
-                Color.paper.opacity(solid ? 1 : (stronger ? 0.88 : 0.56)),
-                Color.paper.opacity(solid ? 1 : (stronger ? 0.78 : 0.29))
-            ],startPoint:.leading,endPoint:.trailing)
-                .mask {
-                    LinearGradient(colors:[.black,.clear],
-                                   startPoint:UnitPoint(x:edge + 0.10,y:0.5),
-                                   endPoint:UnitPoint(x:edge + 0.72,y:0.5))
-                }
-                .opacity(min(1,p * 3.2))
-                .ignoresSafeArea().allowsHitTesting(false)
+            // One continuous mask drives the material, tint and list. There
+            // is no separate blur animation to finish after the last row.
+            ZStack {
+                if !solid { Rectangle().fill(.thinMaterial) }
+                LinearGradient(colors:[
+                    Color.paper.opacity(solid ? 1 : (stronger ? 0.94 : 0.76)),
+                    Color.paper.opacity(solid ? 1 : (stronger ? 0.88 : 0.56)),
+                    Color.paper.opacity(solid ? 1 : (stronger ? 0.78 : 0.29))
+                ],startPoint:.leading,endPoint:.trailing)
+            }
+            .mask(reveal.opacity(solid ? 1 : min(1,p * 1.45)))
+            .ignoresSafeArea().allowsHitTesting(false)
             panel
                 .offset(x:reduce ? 0 : -56 * (1 - p))
-                .mask {
-                    LinearGradient(colors:[.black,.black.opacity(0.84),.clear],
-                                   startPoint:UnitPoint(x:edge,y:0.5),
-                                   endPoint:UnitPoint(x:edge + 0.42,y:0.5))
-                }
+                .mask(reveal)
                 .opacity(min(1,p * 3.2))
         }
-    }
-}
-
-// Scrub the system backdrop blur itself. This also covers the native glass
-// controls and embedded WebKit previews without rasterizing the transcript.
-private struct HistoryBlur: UIViewRepresentable {
-    let amount: CGFloat
-    let solid: Bool
-    let meter: RevealMeter
-
-    func makeUIView(context: Context) -> BlurView {
-        let view = BlurView(effect:nil)
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: BlurView,context: Context) {
-        meter.displayed = amount
-        view.intensity = solid ? nil : amount
-    }
-
-    static func dismantleUIView(_ view: BlurView,coordinator: ()) {
-        view.intensity = nil
-    }
-
-    final class BlurView: UIVisualEffectView {
-        private var animator: UIViewPropertyAnimator?
-        var intensity: CGFloat? {
-            didSet { if intensity != oldValue { refresh() } }
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            refresh()
-        }
-
-        private func refresh() {
-            // The first SwiftUI update may precede attachment to the window.
-            guard window != nil,let intensity else {
-                if animator?.state == .active { animator?.stopAnimation(true) }
-                animator = nil
-                effect = nil
-                return
-            }
-            if animator?.state != .active {
-                effect = nil
-                let scrub = UIViewPropertyAnimator(duration:1,curve:.linear) { [weak self] in
-                    self?.effect = UIBlurEffect(style:.systemThinMaterial)
-                }
-                scrub.scrubsLinearly = true
-                scrub.pausesOnCompletion = true
-                scrub.pauseAnimation()
-                animator = scrub
-            }
-            animator?.fractionComplete = intensity
-        }
+        .transaction { $0.animation = nil }
     }
 }

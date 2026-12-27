@@ -4,8 +4,8 @@
 <dict>
     <key>CFBundleDisplayName</key><string>ChatAPI</string>
     <key>CFBundleName</key><string>ChatAPI</string>
-    <key>CFBundleShortVersionString</key><string>1.6.2</string>
-    <key>CFBundleVersion</key><string>11</string>
+    <key>CFBundleShortVersionString</key><string>1.6.3</string>
+    <key>CFBundleVersion</key><string>12</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>MinimumOSVersion</key><string>17.0</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
@@ -14,6 +14,7 @@
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
     <key>NSFaceIDUsageDescription</key><string>验证身份后查看本机锁定的聊天。</string>
+    <key>NSCameraUsageDescription</key><string>拍照并添加到当前聊天的输入框，照片不会保存到系统相册。</string>
     <key>NSMicrophoneUsageDescription</key><string>点按话筒后，将你说的话转成可编辑的文字。</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>使用系统语音识别转写中文，确认后才向模型发送。</string>
 </dict>

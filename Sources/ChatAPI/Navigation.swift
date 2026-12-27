@@ -66,15 +66,30 @@ struct SidePanel: View {
     }
 
     private func row(_ item: ThreadItem,pin: Bool) -> some View {
-        Button { state.open(item) } label: {
-            HStack(spacing:10) {
-                if item.locked { Image(systemName:"lock").font(.body) }
-                else if pin { Image(systemName:"pin") }
-                else if item.agent != nil { Image(systemName:"square.stack.3d.up").foregroundStyle(.indigo) }
-                Text(item.shownTitle).lineLimit(1)
-                Spacer(minLength:0)
-            }.frame(height:48).contentShape(Rectangle())
+        let open = {
+            guard state.sidebar, !state.trackingHistory else { return }
+            state.open(item)
         }
+        return HStack(spacing:10) {
+            if item.locked { Image(systemName:"lock").font(.body) }
+            else if pin { Image(systemName:"pin") }
+            else if item.agent != nil { Image(systemName:"square.stack.3d.up").foregroundStyle(.indigo) }
+            Text(item.shownTitle).lineLimit(1)
+            Spacer(minLength:0)
+        }
+        .frame(height:48).contentShape(Rectangle())
+        // A drag wins even if the finger later returns to its starting point.
+        // Recognize alongside the list scroll and the parent edge gesture.
+        .simultaneousGesture(
+            DragGesture(minimumDistance:6,coordinateSpace:.global)
+                .exclusively(before:TapGesture())
+                .onEnded { result in
+                    if case .second = result { open() }
+                }
+        )
+        .accessibilityElement(children:.combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open() }
     }
 }
 

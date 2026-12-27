@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import AVFoundation
 import UniformTypeIdentifiers
 
 struct Composer: View {
@@ -9,6 +10,10 @@ struct Composer: View {
     let showEffort: () -> Void
     let showModels: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var cameraOpen = false
+    @State private var cameraThread: UUID?
+    @State private var captured: Result<UIImage,AppError>?
+    @State private var resumeInput = false
     @State private var document = false
     @State private var photos = false
     @State private var image: PhotosPickerItem?
@@ -50,6 +55,8 @@ struct Composer: View {
             HStack(spacing:0) {
                 Menu {
                     if !state.writingMemory {
+                        Button(action:takePhoto) { Label("拍照",systemImage:"camera") }
+                            .disabled(importing || speech.recording || cameraThread != nil)
                         Button { photos = true } label: { Label("选择照片",systemImage:"photo") }
                         Button { document = true } label: { Label("添加文件",systemImage:"doc") }
                     }
@@ -86,7 +93,7 @@ struct Composer: View {
                 } label: {
                     Image(systemName:"plus").font(.system(size:21,weight:.medium))
                         .frame(width:45,height:45).contentShape(Rectangle())
-                }.foregroundStyle(.primary).accessibilityLabel("添加附件、联网搜索和管理模型")
+                }.foregroundStyle(.primary).accessibilityLabel("拍照、添加附件、联网搜索和管理模型")
                 if expanded {
                     if state.writingMemory {
                         Text("\(state.draft.trimmed.count) / 300").font(.caption.monospacedDigit())
@@ -153,6 +160,18 @@ struct Composer: View {
         .animation(reduce ? nil : .snappy(duration:0.21),value:state.running)
         .animation(reduce ? nil : .snappy(duration:0.18),value:state.canSend)
         .animation(reduce ? nil : .smooth(duration:0.2),value:state.writingMemory)
+        .fullScreenCover(isPresented:$cameraOpen,onDismiss:finishCamera) {
+            DraftCamera { photo in
+                captured = photo
+                cameraOpen = false
+            }.ignoresSafeArea()
+        }
+        .onChange(of:state.chat.id) { _,_ in
+            if cameraThread != nil {
+                cameraOpen = false
+                clearCamera()
+            }
+        }
         .photosPicker(isPresented:$photos,selection:$image,matching:.images)
         .onChange(of:image) { _, value in
             guard let value else { return }
@@ -184,6 +203,76 @@ struct Composer: View {
                     let file = try await Task.detached { try Self.readFile(url) }.value
                     if state.chat.id == id { state.append(file) }
                 } catch { if state.chat.id == id { state.problem = error.localizedDescription } }
+            }
+        }
+    }
+
+    private func takePhoto() {
+        guard !state.takingPhoto, !state.writingMemory, !importing, !speech.recording else { return }
+        guard state.files.count < 4 else { state.problem = "每条消息最多附加 4 个文件。"; return }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            state.problem = "设备的相机不可用，请选择已有照片。"
+            return
+        }
+        let thread = state.chat.id
+        cameraThread = thread
+        state.takingPhoto = true
+        resumeInput = focus.wrappedValue
+        Task { @MainActor in
+            let status = AVCaptureDevice.authorizationStatus(for:.video)
+            let allowed = status == .notDetermined ? await AVCaptureDevice.requestAccess(for:.video) : status == .authorized
+            guard cameraThread == thread else { return }
+            guard allowed else {
+                clearCamera()
+                state.problem = "无法使用相机，请在系统设置中允许 ChatAPI 使用相机。"
+                return
+            }
+            guard thread == state.chat.id, !state.writingMemory, !state.sidebar, !state.trackingHistory,
+                  state.panel == nil, state.automaticPreview == nil, !speech.recording,
+                  !state.more, UIApplication.shared.applicationState != .background else {
+                clearCamera()
+                return
+            }
+            guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+                clearCamera()
+                state.problem = "相机暂时不可用，请稍后再试。"
+                return
+            }
+            focus.wrappedValue = false
+            cameraOpen = true
+        }
+    }
+
+    private func clearCamera() {
+        cameraThread = nil
+        state.takingPhoto = false
+        resumeInput = false
+        captured = nil
+    }
+
+    private func finishCamera() {
+        guard let thread = cameraThread else { return }
+        let result = captured
+        let restore = resumeInput
+        captured = nil
+        guard state.chat.id == thread, !state.writingMemory else { clearCamera(); return }
+        if restore && !state.more && !state.sidebar && state.panel == nil { focus.wrappedValue = true }
+        guard let result else { clearCamera(); return }
+        importing = true
+        Task { @MainActor in
+            defer {
+                importing = false
+                if cameraThread == thread { clearCamera() }
+            }
+            do {
+                let photo = try result.get()
+                let file = try await Task.detached(priority:.userInitiated) {
+                    try DraftCamera.attachment(photo)
+                }.value
+                guard cameraThread == thread, state.chat.id == thread, !state.writingMemory else { return }
+                state.append(file)
+            } catch {
+                if cameraThread == thread, state.chat.id == thread { state.problem = error.localizedDescription }
             }
         }
     }

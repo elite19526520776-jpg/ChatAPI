@@ -18,6 +18,7 @@ final class ChatState: ObservableObject {
     @Published var sidebar = false
     // Do not present a file over an in-progress gesture. No per-frame publication.
     var trackingHistory = false
+    var takingPhoto = false
     @Published var menu = false
     @Published var temporary = false
     @Published var running = false
@@ -390,7 +391,7 @@ final class ChatState: ObservableObject {
                 self.chat.turns[index].text = response
                 if self.panel == .voice { self.speech.read(response) }
                 self.scheduleTitle(config:requestedModel,key:key)
-                if self.library.autoPreviewFiles != false, self.panel == nil, !self.menu, !self.sidebar, !self.trackingHistory,
+                if self.library.autoPreviewFiles != false, self.panel == nil, !self.menu, !self.sidebar, !self.trackingHistory, !self.takingPhoto,
                    !self.more, !self.confirmReplace, self.draft.isEmpty, self.files.isEmpty,
                    UIApplication.shared.applicationState == .active {
                     self.automaticPreview = self.chat.turns[index].outputFiles?.first(where:{ $0.canAutoPreview })

@@ -54,7 +54,6 @@ struct RootScreen: View {
     @State private var tuning = false
     @State private var pickingModel = false
     @State private var restoreInputFor: UUID?
-    @Namespace private var tabMotion
     private var motion: Animation? { reduce ? nil : .smooth(duration:0.25) }
 
     var body: some View {
@@ -168,11 +167,16 @@ struct RootScreen: View {
     private var surface: some View {
         ZStack {
             ChatBackdrop().ignoresSafeArea().allowsHitTesting(false)
+                .transaction { transaction in
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
             // Give scrolling content an actual viewport between the glass bars.
             // The backdrop alone can extend under system controls and the keyboard.
             VStack(spacing:0) {
                 topBar.glassGroup()
                     .fixedSize(horizontal:false,vertical:true)
+                    .animation(motion,value:focused)
                 ZStack {
                     Group {
                         if state.hasChat {
@@ -196,6 +200,7 @@ struct RootScreen: View {
                 }
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
                 .clipped()
+                .animation(motion,value:state.more)
                 .onPreferenceChange(CanJumpToBottom.self) { canJump = $0 }
                 VStack(spacing:0) {
                     if state.more {
@@ -215,6 +220,7 @@ struct RootScreen: View {
                                    startPoint:.top,endPoint:.bottom)
                         .padding(.top,-16).ignoresSafeArea(edges:.bottom).allowsHitTesting(false)
                 }
+                .animation(motion,value:focused)
                 // Leave the same text field mounted and focused behind the selector.
                 .blur(radius:tuning && !reduce ? 9 : 0)
                 .opacity(tuning ? 0.03 : 1)
@@ -255,10 +261,7 @@ struct RootScreen: View {
         }
         .animation(reduce ? .easeOut(duration:0.12) : .snappy(duration:0.24),value:tuning)
         .animation(motion,value:state.menu)
-        .animation(motion,value:focused)
         .animation(motion,value:state.toast)
-        .animation(motion,value:state.more)
-        .animation(motion,value:state.inAgent)
         .animation(motion,value:suggestions)
     }
 
@@ -357,46 +360,21 @@ struct RootScreen: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing:20) {
-            tab(state.inAgent ? "返回普通聊天" : "首页，新聊天",active:!state.more && !state.inAgent) {
-                if state.more { state.more = false }
-                else if state.inAgent { state.setAgent(nil) }
+        SpotlightTabs(active:state.more ? .more : (state.inAgent ? .agent : .home),
+                      homeLabel:state.inAgent ? "返回普通聊天" : "首页，新聊天") { tab in
+            switch tab {
+            case .home:
+                if state.inAgent { state.setAgent(nil) }
+                else if state.more { state.more = false }
                 else if suggestions { suggestions = false }
                 else { state.start() }
-            } icon: { Image(systemName:state.inAgent || state.more ? "house" : "house.fill") }
-            tab("Agent 工作模式",active:state.inAgent && !state.more,width:98) {
+            case .agent:
                 suggestions = false
                 state.openAgent()
-            } icon: {
-                HStack(spacing:5) {
-                    Image(systemName:state.inAgent && !state.more ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                        .font(.system(size:17,weight:.semibold))
-                    Text("Agent").font(.system(size:15,weight:.semibold))
-                }
-            }
-            tab("更多",active:state.more) { state.more.toggle() } icon: {
-                Image(systemName:state.more ? "circle.grid.2x2.fill" : "circle.grid.2x2")
+            case .more:
+                state.more.toggle()
             }
         }
-        .font(.system(size:20,weight:.semibold)).buttonStyle(.plain)
-        .padding(5).frost(28).padding(.top,11).padding(.bottom,4)
-        .animation(motion,value:state.inAgent)
-    }
-
-    private func tab<Icon: View>(_ title: String,active: Bool,width: CGFloat = 66,action: @escaping () -> Void,
-                                 @ViewBuilder icon: () -> Icon) -> some View {
-        Button(action:action) {
-            icon().frame(width:width,height:44).contentShape(Capsule())
-                .background {
-                    if active {
-                        Capsule().fill(Color.accentColor.opacity(0.14))
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.40),lineWidth:0.65))
-                            .matchedGeometryEffect(id:"tab",in:tabMotion)
-                    }
-                }
-        }
-        .foregroundStyle(active ? Color.primary : Color.secondary)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .padding(.horizontal,26).padding(.top,11).padding(.bottom,4)
     }
 }
