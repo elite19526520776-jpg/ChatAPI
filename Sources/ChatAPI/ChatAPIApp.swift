@@ -70,6 +70,8 @@ struct RootScreen: View {
     @Environment(\.accessibilityReduceMotion) var reduce
     @FocusState var focused: Bool
     @State private var suggestions = false
+    @State private var canJump = false
+    @State private var jumpRequest = 0
     @Namespace private var tabMotion
     private var motion: Animation? { reduce ? nil : .smooth(duration:0.25) }
 
@@ -148,30 +150,34 @@ struct RootScreen: View {
     private var surface: some View {
         ZStack {
             ChatBackdrop().ignoresSafeArea().allowsHitTesting(false)
-            ZStack {
-                Group {
-                    if state.hasChat {
-                        Transcript(focus:$focused)
-                    } else {
-                        Welcome(expanded:focused || state.canSend,suggestions:$suggestions) { value in
-                            state.draft = value
-                            focused = true
+            // Give scrolling content an actual viewport between the glass bars.
+            // The backdrop alone can extend under system controls and the keyboard.
+            VStack(spacing:0) {
+                topBar.glassGroup()
+                    .fixedSize(horizontal:false,vertical:true)
+                ZStack {
+                    Group {
+                        if state.hasChat {
+                            Transcript(focus:$focused,jumpRequest:jumpRequest)
+                        } else {
+                            Welcome(expanded:focused || state.canSend,suggestions:$suggestions) { value in
+                                state.draft = value
+                                focused = true
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { if focused { focused = false } }
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture { if focused { focused = false } }
+                    }
+                    .opacity(state.more ? 0 : 1)
+                    .allowsHitTesting(!state.more)
+                    .accessibilityHidden(state.more)
+                    if state.more {
+                        MoreScreen().transition(reduce ? .opacity : .softSwap)
                     }
                 }
-                .opacity(state.more ? 0 : 1)
-                .allowsHitTesting(!state.more)
-                .accessibilityHidden(state.more)
-                if state.more {
-                    MoreScreen().transition(reduce ? .opacity : .softSwap)
-                }
-            }
-            .safeAreaInset(edge:.top,spacing:0) {
-                topBar.glassGroup()
-            }
-            .safeAreaInset(edge:.bottom,spacing:0) {
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .clipped()
+                .onPreferenceChange(CanJumpToBottom.self) { canJump = $0 }
                 VStack(spacing:0) {
                     if state.more {
                         searchBar
@@ -182,6 +188,7 @@ struct RootScreen: View {
                         tabBar.transition(reduce ? .opacity : .move(edge:.bottom).combined(with:.opacity))
                     }
                 }
+                .fixedSize(horizontal:false,vertical:true)
                 .background {
                     LinearGradient(colors:[.clear,Color.paper.opacity(0.12),Color.paper.opacity(0.40)],
                                    startPoint:.top,endPoint:.bottom)
@@ -231,7 +238,13 @@ struct RootScreen: View {
                 }
                 .frame(width:45,height:45).contentShape(Circle())
             }.buttonStyle(.plain).frost(interactive:true).accessibilityLabel(suggestions ? "收起建议" : "打开侧栏")
-            Spacer()
+            if canJump && state.hasChat && !state.more && !suggestions {
+                RoundAction(name:"arrow.down",label:"回到底部",size:16) { jumpRequest += 1 }
+                    .frost(interactive:true)
+                    .padding(.leading,6)
+                    .transition(reduce ? .opacity : .scale(scale:0.8).combined(with:.opacity))
+            }
+            Spacer(minLength:4)
             if state.more {
                 RoundAction(name:"gearshape",label:"设置") { state.show(.settings) }
                     .frost(interactive:true)
@@ -242,7 +255,7 @@ struct RootScreen: View {
                 } else if state.temporary || state.chat.deer || state.chat.locked {
                     Text(state.temporary ? "临时聊天" : (state.chat.locked ? "已锁定" : "小鹿"))
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                        .padding(.horizontal,13).frame(height:32).frost(17)
+                        .lineLimit(1).padding(.horizontal,13).frame(minHeight:32).frost(17)
                     Spacer()
                 }
                 HStack(spacing:8) {
@@ -260,7 +273,9 @@ struct RootScreen: View {
                 .padding(.horizontal,1).frame(height:45).frost()
                 .animation(motion,value:state.hasChat)
             }
-        }.padding(.horizontal,16).padding(.top,3).padding(.bottom,8)
+        }
+        .padding(.horizontal,16).padding(.top,3).padding(.bottom,8)
+        .animation(reduce ? nil : .snappy(duration:0.19),value:canJump)
     }
 
     private var conversationTitle: some View {
@@ -279,7 +294,7 @@ struct RootScreen: View {
                     .lineLimit(1).truncationMode(.tail)
                     .contentTransition(.opacity)
             }
-            .padding(.horizontal,13).frame(height:33)
+            .padding(.horizontal,13).frame(minHeight:33)
             .frost(17,interactive:true).frame(minHeight:44).contentShape(Capsule())
         }
         .buttonStyle(.plain)

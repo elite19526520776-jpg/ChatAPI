@@ -248,6 +248,65 @@ private struct PlotPoint: Identifiable {
     let suffix: String
 }
 
+private struct ReplyContentWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var replyContentWidth: CGFloat {
+        get { self[ReplyContentWidthKey.self] }
+        set { self[ReplyContentWidthKey.self] = newValue }
+    }
+}
+
+// Choose widths before measuring text. Incoming tokens can grow a row vertically
+// without changing the line breaks in any of the rows above it.
+private struct TableColumns: Equatable {
+    let gap: CGFloat
+    let first: CGFloat
+    let other: CGFloat
+    let width: CGFloat
+
+    init(count: Int, available: CGFloat, fontSize: CGFloat) {
+        let remaining = CGFloat(max(1,count - 1))
+        gap = max(12, fontSize * 0.75)
+        let room = max(0,available - gap * remaining)
+        let minFirst = fontSize * 5.1
+        let minOther = fontSize * (count > 3 ? 9 : 7)
+        let share: CGFloat = count == 2 ? 0.34 : 0.24
+        first = min(fontSize * 9, max(minFirst, floor(room * share)))
+        other = max(minOther, (room - first) / remaining)
+        width = first + (gap + other) * remaining
+    }
+}
+
+private struct AnswerTableRow: View, Equatable {
+    let cells: [String]
+    let columns: TableColumns
+    let isHeader: Bool
+    let trail: [Int]
+
+    var body: some View {
+        let tail = trail.isEmpty ? nil : cells.lastIndex(where:{ !$0.isEmpty })
+        HStack(alignment:.top,spacing:columns.gap) {
+            ForEach(cells.indices,id:\.self) { index in
+                InlineAnswer(value:cells[index],trail:index == tail ? trail : [])
+                    .equatable()
+                    .font(.subheadline.weight(isHeader ? .semibold : .regular))
+                    .lineLimit(nil)
+                    .multilineTextAlignment(.leading)
+                    .lineSpacing(4)
+                    .frame(width:index == 0 ? columns.first : columns.other,alignment:.topLeading)
+            }
+        }
+        .fixedSize(horizontal:false,vertical:true)
+        .padding(.vertical,11)
+        .overlay(alignment:.bottom) { Divider() }
+        .accessibilityElement(children:.contain)
+        .accessibilityAddTraits(isHeader ? .isHeader : [])
+    }
+}
+
 private struct AnswerTable: View {
     let rows: [[String]]
     let trail: [Int]
@@ -256,7 +315,33 @@ private struct AnswerTable: View {
     @State private var selected: Int?
     @State private var trend = false
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.replyContentWidth) private var contentWidth
+    @ScaledMetric(relativeTo:.subheadline) private var cellSize: CGFloat = 15
     private var header: [String] { rows.first ?? [] }
+
+    @ViewBuilder private var table: some View {
+        let columns = TableColumns(count:header.count,available:contentWidth,fontSize:cellSize)
+        let grid = VStack(alignment:.leading,spacing:0) {
+            ForEach(rows.indices,id:\.self) { index in
+                AnswerTableRow(cells:rows[index],columns:columns,isHeader:index == 0,
+                               trail:index == rows.count - 1 ? trail : [])
+                    .equatable()
+            }
+        }
+        .frame(width:columns.width,alignment:.leading)
+        .fixedSize(horizontal:false,vertical:true)
+
+        if columns.width > contentWidth + 0.5 {
+            Label("左右滑动查看更多",systemImage:"arrow.left.and.right")
+                .font(.caption).foregroundStyle(.secondary)
+            ScrollView(.horizontal,showsIndicators:true) { grid.padding(.bottom,5) }
+                .scrollBounceBehavior(.basedOnSize,axes:.horizontal)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .fixedSize(horizontal:false,vertical:true)
+        } else {
+            grid
+        }
+    }
 
     private func points(_ column: Int) -> [PlotPoint] {
         guard rows.count >= 3 && rows.count <= 51 && column > 0 && column < header.count else { return [] }
@@ -290,7 +375,7 @@ private struct AnswerTable: View {
                     } label: {
                         Label(metrics.contains(column) ? header[column] : "查看图表",systemImage:"chart.bar.xaxis")
                             .font(.subheadline.weight(.medium)).lineLimit(1)
-                            .padding(.horizontal,12).frame(height:38).frost(20,interactive:true)
+                            .padding(.horizontal,12).frame(minHeight:38).frost(20,interactive:true)
                     }
                     if metrics.contains(column) {
                         Spacer(minLength:4)
@@ -306,24 +391,7 @@ private struct AnswerTable: View {
                 }
             }
             if column == 0 || !metrics.contains(column) {
-                ScrollView(.horizontal,showsIndicators:true) {
-                    Grid(alignment:.leading,horizontalSpacing:21,verticalSpacing:0) {
-                        ForEach(rows.indices,id:\.self) { r in
-                            GridRow(alignment:.top) {
-                                ForEach(rows[r].indices,id:\.self) { c in
-                                    let lastCell = r == rows.count-1 && c == rows[r].lastIndex(where:{ !$0.isEmpty })
-                                    InlineAnswer(value:rows[r][c],trail:lastCell ? trail : [])
-                                        .equatable()
-                                        .font(.system(size:15,weight:r == 0 ? .semibold : .regular))
-                                        .lineSpacing(4).frame(minWidth:72,idealWidth:nil,maxWidth:230,alignment:.leading)
-                                        .padding(.vertical,11)
-                                }
-                            }
-                            Divider().gridCellUnsizedAxes(.horizontal)
-                        }
-                    }.fixedSize(horizontal:true,vertical:false)
-                }
-                .padding(.bottom,5)
+                table
             } else {
                 let data = points(column)
                 if trend {
@@ -332,7 +400,8 @@ private struct AnswerTable: View {
                     barPlot(data,metric:header[column])
                 }
                 if let selected, let point = data.first(where:{ $0.id == selected }) {
-                    Text(point.label + "  ·  " + rows[selected][column]).font(.callout.weight(.medium))
+                    Text(point.label + "  ·  " + rows[selected][column])
+                        .font(.callout.weight(.medium)).fixedSize(horizontal:false,vertical:true)
                 } else { Text(trend ? "沿折线滑动查看数值" : "点按条形查看数值").font(.caption).foregroundStyle(.secondary) }
             }
         }
@@ -359,12 +428,18 @@ private struct AnswerTable: View {
             }
         }
         .chartYSelection(value:Binding<String?>(get:{ selected.map { String($0) } },set:{ selected = $0.flatMap { Int($0) } }))
-        .frame(height:max(150,CGFloat(data.count)*34))
+        .frame(height:max(150,CGFloat(data.count) * max(34,cellSize * 2.2)))
     }
 
     private func linePlot(_ data: [PlotPoint],metric: String) -> some View {
-        let stride = max(1,Int(ceil(Double(data.count)/5)))
-        let marks = data.filter { ($0.id-1).isMultiple(of:stride) || $0.id == data.count }.map(\.id)
+        // Reserve space for the value axis and distribute ticks across the full
+        // domain. Appending a final tick after a fixed stride can crowd its neighbor.
+        let available = max(0,contentWidth - 70)
+        let slots = max(2,Int(available / max(66,cellSize * 4.4)))
+        let intervals = max(1,min(data.count,slots) - 1)
+        let marks = (0...intervals).map { index in
+            1 + Int((Double(index * (data.count - 1)) / Double(intervals)).rounded())
+        }
         return Chart(data) { point in
             LineMark(x:.value("顺序",point.id),y:.value(metric,point.number))
                 .foregroundStyle(.cyan)
@@ -381,7 +456,7 @@ private struct AnswerTable: View {
         }
         .chartXAxis {
             AxisMarks(values:marks) { mark in
-                AxisValueLabel {
+                AxisValueLabel(collisionResolution:.greedy) {
                     if let key = mark.as(Int.self),rows.indices.contains(key) {
                         Text(rows[key][0]).lineLimit(1).frame(maxWidth:56)
                     }

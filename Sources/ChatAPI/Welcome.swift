@@ -62,7 +62,7 @@ struct Welcome: View {
                             .transition(reduce ? .opacity : .opacity.combined(with:.offset(y:CGFloat(n) * 26)))
                     }
                 }.padding(.horizontal,21).padding(.bottom,18)
-            }.scrollIndicators(.hidden).scrollClipDisabled()
+            }.scrollIndicators(.hidden)
         } else {
             VStack(spacing:0) {
                 Spacer(minLength:0)

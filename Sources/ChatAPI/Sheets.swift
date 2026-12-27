@@ -54,7 +54,7 @@ struct MoreScreen: View {
                 tile("设置","gearshape.fill",.gray) { state.show(.settings) }
             }
             .padding(.horizontal,20).padding(.vertical,22)
-        }.scrollClipDisabled()
+        }
     }
 
     private func tile(_ title: String,_ symbol: String,_ tint: Color,action: @escaping () -> Void) -> some View {
@@ -113,7 +113,7 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.3.0")
+                LabeledContent("ChatAPI",value:"1.3.1")
                 Text("独立的第三方模型客户端。仅使用你自己填写的服务地址和 API Key。").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("设置")

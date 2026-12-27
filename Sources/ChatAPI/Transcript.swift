@@ -1,9 +1,18 @@
 import SwiftUI
 
+struct CanJumpToBottom: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 struct Transcript: View {
     @EnvironmentObject private var state: ChatState
     @Environment(\.accessibilityReduceMotion) private var reduce
     var focus: FocusState<Bool>.Binding
+    let jumpRequest: Int
+    private let gutter: CGFloat = 20
     @State private var follow = true
     @State private var nearEnd = true
     @State private var dragging = false
@@ -85,14 +94,14 @@ struct Transcript: View {
                                 if close && !dragging && !pin { follow = true }
                             }
                     }
-                    .padding(.horizontal,20).padding(.top,16)
+                    .environment(\.replyContentWidth,max(0,frame.size.width - 2 * gutter))
+                    .padding(.horizontal,gutter).padding(.top,16)
                     .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { _ in
                         if follow && !dragging { scroll(proxy) }
                     }
                 }
                 .coordinateSpace(name:"feed")
                 .scrollDismissesKeyboard(.interactively)
-                .scrollClipDisabled()
                 .modifier(TrackUserScroll { active in
                     if active {
                         dragging = true
@@ -110,16 +119,12 @@ struct Transcript: View {
                 .onChange(of:frame.size.height) { _,_ in
                     if follow && !dragging { scroll(proxy) }
                 }
-                .overlay(alignment:.bottom) {
-                    if !nearEnd && !follow && !dragging {
-                        RoundAction(name:"arrow.down",label:"回到底部",size:16) {
-                            follow = true
-                            scroll(proxy,animated:true)
-                        }.frost().padding(.bottom,9)
-                            .transition(reduce ? .opacity : .scale(scale:0.8).combined(with:.opacity))
-                    }
+                .preference(key:CanJumpToBottom.self,value:!nearEnd && !follow)
+                .onChange(of:jumpRequest) { _,_ in
+                    dragging = false
+                    follow = true
+                    scroll(proxy,animated:true)
                 }
-                .animation(reduce ? nil : .snappy(duration:0.19),value:nearEnd)
                 .onDisappear { cancelScroll() }
             }
         }
