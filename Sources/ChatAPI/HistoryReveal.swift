@@ -13,10 +13,9 @@ struct HistoryReveal: ViewModifier {
     @State private var pan = Pan.idle
     @State private var meter = RevealMeter()
     @State private var settling = false
-    @GestureState private var touching = false
 
     private enum Pan {
-        case idle, ignore, tracking(origin: CGFloat, direction: CGFloat)
+        case idle, tracking(origin: CGFloat, direction: CGFloat)
         var active: Bool {
             if case .tracking = self { return true }
             return false
@@ -42,61 +41,55 @@ struct HistoryReveal: ViewModifier {
                     }
                 }
             }
-            .contentShape(Rectangle())
-            .simultaneousGesture(drag)
+            .background {
+                HistoryPanSurface(allowed:enabled, open:presented || mounted,
+                                  edge:Self.edgeWidth, update:handlePan)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .onChange(of:presented,initial:true) { _,show in
                 pan = .idle
                 if show && !mounted { mounted = true }
                 else if mounted { settle(show) }
             }
-            .onChange(of:touching) { _,active in if !active { cancelPan() } }
             .onChange(of:enabled) { _,allowed in
                 if !allowed && mounted { finish(presented) }
             }
             .onDisappear { finish(presented) }
     }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance:6,coordinateSpace:.global)
-            .updating($touching) { _,active,_ in active = true }
-            .onChanged { value in
-                guard enabled else { return }
-                let dx = value.translation.width
-                if case .idle = pan {
-                    let fromEdge = value.startLocation.x <= Self.edgeWidth && dx > 0
-                    guard abs(dx) > abs(value.translation.height) * 1.25,
-                          presented || (mounted && settling) || fromEdge else {
-                        pan = .ignore
-                        return
-                    }
-                    let start = mounted ? (settling ? meter.displayed : fraction) : 0
-                    // Lock direction once. Reversing the same gesture undoes it.
-                    let sign: CGFloat = presented && dx > 0 ? -1 : 1
-                    meter.revision &+= 1
-                    settling = false
-                    pan = .tracking(origin:start,direction:sign)
-                    state.trackingHistory = true
-                    mounted = true
-                }
-                guard case let .tracking(origin,sign) = pan else { return }
-                var transaction = Transaction(animation:nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    fraction = bounded(origin + sign * dx / width)
-                    meter.displayed = fraction
-                }
+    private func handlePan(_ phase: UIGestureRecognizer.State,_ dx: CGFloat,_ velocity: CGFloat) {
+        guard enabled else { return }
+        switch phase {
+        case .began, .changed:
+            if case .idle = pan {
+                let start = mounted ? (settling ? meter.displayed : fraction) : 0
+                let sign: CGFloat = presented && dx > 0 ? -1 : 1
+                meter.revision &+= 1
+                settling = false
+                pan = .tracking(origin:start,direction:sign)
+                state.trackingHistory = true
+                mounted = true
             }
-            .onEnded { value in
-                guard enabled,case let .tracking(origin,sign) = pan else { cancelPan(); return }
-                pan = .idle
-                let x = value.translation.width
-                let current = bounded(origin + sign * x / width)
-                let momentum = sign * (value.predictedEndTranslation.width - x) * 0.45 / width
-                let projection = current + min(0.40,max(-0.40,momentum))
-                let open = projection >= (presented ? 0.58 : 0.42)
-                if open == presented { settle(open) }
-                else { presented = open }
+            guard case let .tracking(origin,sign) = pan else { return }
+            var transaction = Transaction(animation:nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                fraction = bounded(origin + sign * dx / width)
+                meter.displayed = fraction
             }
+        case .ended:
+            guard case let .tracking(origin,sign) = pan else { return }
+            pan = .idle
+            let current = bounded(origin + sign * dx / width)
+            let momentum = sign * velocity * 0.14 / width
+            let projection = current + min(0.40,max(-0.40,momentum))
+            let open = projection >= (presented ? 0.58 : 0.42)
+            if open == presented { settle(open) }
+            else { presented = open }
+        default:
+            cancelPan()
+        }
     }
 
     private func cancelPan() {
@@ -187,5 +180,70 @@ private struct HistoryLayers: View, Animatable {
                 .opacity(min(1,p * 3.2))
         }
         .transaction { $0.animation = nil }
+    }
+}
+
+import SwiftUI
+import UIKit
+
+// A transparent probe locates this scene without overlaying the feed.
+// Reject non-edge touches before the pan even starts tracking them.
+struct HistoryPanSurface: UIViewRepresentable {
+    let allowed: Bool
+    let open: Bool
+    let edge: CGFloat
+    let update: (UIGestureRecognizer.State,CGFloat,CGFloat) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(frame:.zero) }
+    func updateUIView(_ view: Probe,context: Context) {
+        view.configuration = self
+        view.pan.isEnabled = allowed
+    }
+    static func dismantleUIView(_ view: Probe,coordinator: ()) {
+        view.configuration = nil
+        view.detach()
+    }
+
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        var configuration: HistoryPanSurface?
+        lazy var pan: UIPanGestureRecognizer = {
+            let pan = UIPanGestureRecognizer(target:self,action:#selector(didPan(_:)))
+            pan.delegate = self
+            pan.maximumNumberOfTouches = 1
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = false
+            pan.delaysTouchesEnded = false
+            return pan
+        }()
+
+        func detach() { pan.view?.removeGestureRecognizer(pan) }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard pan.view !== window else { return }
+            detach()
+            if let window { window.addGestureRecognizer(pan) }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,shouldReceive touch: UITouch) -> Bool {
+            guard let cfg = configuration, cfg.allowed, let window,
+                  window.rootViewController?.presentedViewController == nil,
+                  touch.view?.window === window else { return false }
+            let point = touch.location(in:self)
+            return bounds.contains(point) && (cfg.open || point.x <= cfg.edge)
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let cfg = configuration, cfg.allowed else { return false }
+            let translation = pan.translation(in:self)
+            let direction = translation == .zero ? pan.velocity(in:self) : translation
+            return abs(direction.x) > abs(direction.y) * 1.25 && (cfg.open || direction.x > 0)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+
+        @objc private func didPan(_ sender: UIPanGestureRecognizer) {
+            configuration?.update(sender.state,sender.translation(in:self).x,sender.velocity(in:self).x)
+        }
     }
 }

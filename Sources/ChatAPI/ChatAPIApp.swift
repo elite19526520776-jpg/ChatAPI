@@ -108,6 +108,9 @@ struct RootScreen: View {
     // sticky while the current reply streams, including after keyboard changes.
     @State private var readingThread: UUID?
     private var reading: Bool { readingThread == state.chat.id }
+    private var docked: Bool { reading && state.hasChat && !state.more && !focused }
+    @State private var naturalTabHeight: CGFloat?
+
     @State private var tuning = false
     @State private var pickingModel = false
     @State private var restoreInputFor: UUID?
@@ -231,6 +234,39 @@ struct RootScreen: View {
     }
 
     private var surface: some View {
+        GeometryReader { page in
+            // Only the restore target extends into the home-indicator area.
+            // The composer and the keyboard keep the standard container insets.
+            let bottom = min(44, page.safeAreaInsets.bottom)
+            contentSurface(bottom:bottom)
+                .overlay {
+                    if docked && !state.sidebar && !state.trackingHistory && !state.menu &&
+                        !tuning && !pickingModel && state.panel == nil {
+                        restoreTabs(height:max(16,bottom))
+                            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
+                            .ignoresSafeArea(.container,edges:.bottom)
+                            .transition(.opacity)
+                    }
+                }
+        }
+    }
+
+    private func restoreTabs(height: CGFloat) -> some View {
+        Button { readingThread = nil } label: {
+            VStack(spacing:0) {
+                Capsule().fill(.secondary.opacity(0.48)).frame(width:36,height:3)
+                    .padding(.top,5)
+                Spacer(minLength:0)
+            }
+            .frame(maxWidth:.infinity).frame(height:height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("显示首页、Agent 和更多")
+        .accessibilityHint("轻点此处恢复底部导航")
+    }
+
+    private func contentSurface(bottom: CGFloat) -> some View {
         ZStack {
             // Give scrolling content an actual viewport between the glass bars.
             // The backdrop alone can extend under system controls and the keyboard.
@@ -276,32 +312,28 @@ struct RootScreen: View {
                         },showModels:presentModels,obscured:tuning || pickingModel)
                     }
                     if !focused {
-                        if reading && !state.more && state.hasChat {
-                            Button { readingThread = nil } label: {
-                                Capsule().fill(.secondary.opacity(0.45))
-                                    .frame(width:38,height:4)
-                                    .frame(maxWidth:.infinity,minHeight:44)
-                                    .contentShape(Rectangle())
+                        // A top-aligned, shrinking slot translates the controls
+                        // together. No separate restore row pushes the field up.
+                        tabBar
+                            .fixedSize(horizontal:false,vertical:true)
+                            .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { h in
+                                if h > 0 { naturalTabHeight = h }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("显示首页、Agent 和更多")
-                            .accessibilityHint("轻点此处恢复底部导航")
+                            .frame(height:docked ? max(0,16 - bottom) : naturalTabHeight,alignment:.top)
+                            .opacity(docked ? 0 : 1)
+                            .allowsHitTesting(!docked)
+                            .accessibilityHidden(docked)
                             .transition(.opacity)
-                        } else {
-                            tabBar.transition(reduce ? .opacity : .move(edge:.bottom).combined(with:.opacity))
-                        }
                     }
                 }
                 .fixedSize(horizontal:false,vertical:true)
-                // Keep the page backdrop continuous around the input. Reserve
-                // space above the rim instead of placing a second panel here.
                 .padding(.top,state.more ? 0 : 9)
                 .animation(motion,value:focused)
-                .animation(reduce ? nil : .smooth(duration:0.28),value:reading)
                 // Leave the same text field mounted and focused behind the selector.
                 .blur(radius:tuning && !reduce ? 9 : 0)
                 .opacity(tuning ? 0.03 : 1)
             }
+            .animation(reduce ? nil : .smooth(duration:0.26),value:reading)
             .accessibilityHidden(state.menu || tuning)
             .modifier(HistoryReveal(state:state,presented:$state.sidebar,
                                     enabled:!state.menu && state.panel == nil && !tuning && !pickingModel && phase == .active))

@@ -36,6 +36,12 @@ private enum FeedTarget: Hashable {
 @MainActor
 private final class FeedScrollQueue {
     var pending: Task<Void,Never>?
+    weak var viewport: UIScrollView?
+    var fingerDown = false
+    var busy: Bool {
+        guard let viewport else { return fingerDown }
+        return fingerDown || viewport.isTracking || viewport.isDragging || viewport.isDecelerating
+    }
 
     func cancel() {
         pending?.cancel()
@@ -58,13 +64,13 @@ struct Transcript: View {
     @State private var queue = FeedScrollQueue()
 
     private func scroll(_ proxy: ScrollViewProxy,to target: FeedTarget,animated: Bool = false) {
-        guard !dragging, queue.pending == nil else { return }
+        guard !dragging, !queue.busy, queue.pending == nil else { return }
         queue.pending = Task { @MainActor in
             // The new header and its minimum height must both be in the layout.
             await Task.yield()
             guard !Task.isCancelled else { return }
             queue.pending = nil
-            guard !dragging else { return }
+            guard !dragging, !queue.busy else { return }
             var transaction = Transaction(animation:animated && !reduce ? .snappy(duration:0.29) : nil)
             transaction.disablesAnimations = transaction.animation == nil
             withTransaction(transaction) {
@@ -75,7 +81,7 @@ struct Transcript: View {
 
     private func move(_ proxy: ScrollViewProxy,to target: FeedTarget,animated: Bool = false) {
         queue.cancel()
-        dragging = false
+        guard !dragging, !queue.busy else { return }
         if case .result = target { anchor = nil }
         else { anchor = target }
         scroll(proxy,to:target,animated:animated)
@@ -94,11 +100,11 @@ struct Transcript: View {
 
     private func tracking(_ active: Bool,atEnd: Bool?) {
         if active {
-            let began = !dragging
-            dragging = true
+            guard !dragging else { return }
             queue.cancel()
+            dragging = true
             anchor = nil
-            if began && state.chat.turns.contains(where:{ !$0.user && $0.memoryID == nil }) {
+            if state.chat.turns.contains(where:{ !$0.user && $0.memoryID == nil }) {
                 onRead()
             }
         } else if dragging {
@@ -168,12 +174,17 @@ struct Transcript: View {
                     .environment(\.replyViewportHeight,frame.size.height)
                     .environment(\.replyContentWidth,max(0,frame.size.width - 2 * gutter))
                     .padding(.horizontal,gutter)
+                    .background {
+                        FeedPanProbe(queue:queue,change:tracking)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
                 }
                 .coordinateSpace(name:"feed")
                 .animation(nil,value:state.chat.turns.last?.id)
                 .scrollDismissesKeyboard(.interactively)
-                .modifier(TrackUserScroll(change:tracking))
-                .simultaneousGesture(TapGesture().onEnded { focus.wrappedValue = false })
+                .modifier(TrackUserScroll(queue:queue,change:tracking))
+                .simultaneousGesture(TapGesture().onEnded { focus.wrappedValue = false },
+                                     including:focus.wrappedValue ? .all : .subviews)
                 .onChange(of:state.chat.turns.last?.id,initial:true) { _,_ in
                     position(proxy,latest:latest)
                 }
@@ -194,7 +205,7 @@ struct Transcript: View {
                 }
                 .preference(key:CanJumpToBottom.self,value:!nearEnd)
                 .onChange(of:jumpRequest) { _,_ in move(proxy,to:.end,animated:true) }
-                .onDisappear { queue.cancel() }
+                .onDisappear { queue.cancel(); queue.fingerDown = false; dragging = false }
             }
         }
     }
@@ -215,16 +226,17 @@ private struct ReplyGrowth: View {
     }
 }
 
-// Newer systems report momentum separately, so an incoming token cannot
-// jump the list back to the bottom while a flick is still decelerating.
+// Stop scheduling jumps at finger-down, before the pan exceeds its threshold.
 private struct TrackUserScroll: ViewModifier {
+    let queue: FeedScrollQueue
     let change: (Bool,Bool?) -> Void
-    @State private var vertical = false
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.onScrollPhaseChange { _,phase,context in
+                queue.fingerDown = phase == .tracking
                 switch phase {
+                case .tracking: queue.cancel()
                 case .interacting, .decelerating: change(true,nil)
                 case .idle:
                     let geometry = context.geometry
@@ -233,14 +245,7 @@ private struct TrackUserScroll: ViewModifier {
                 }
             }
         } else {
-            content.simultaneousGesture(DragGesture(minimumDistance:10).onChanged { value in
-                if !vertical && abs(value.translation.height) > abs(value.translation.width) {
-                    vertical = true
-                    change(true,nil)
-                }
-            }.onEnded { _ in
-                if vertical { vertical = false; change(false,nil) }
-            })
+            content
         }
     }
 }
@@ -385,5 +390,77 @@ private struct Reply: View {
     }
     private func icon(_ symbol: String) -> some View {
         Image(systemName:symbol).font(.system(size:15,weight:.medium)).frame(width:29,height:36)
+    }
+}
+
+// Observe the existing scroll view. No extra drag recognizer or delegate
+// replacement is needed, including on iOS 17.
+private struct FeedPanProbe: UIViewRepresentable {
+    let queue: FeedScrollQueue
+    let change: (Bool,Bool?) -> Void
+
+    func makeUIView(context: Context) -> Observer { Observer(frame:.zero) }
+    func updateUIView(_ view: Observer,context: Context) {
+        view.queue = queue
+        view.changed = change
+        if view.window != nil { view.attach() }
+    }
+    static func dismantleUIView(_ view: Observer,coordinator: ()) {
+        view.detach()
+        view.changed = nil
+    }
+
+    final class Observer: UIView {
+        weak var queue: FeedScrollQueue?
+        weak var scroll: UIScrollView?
+        var changed: ((Bool,Bool?) -> Void)?
+        private var momentum: Task<Void,Never>?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { detach() } else { attach() }
+        }
+
+        func attach() {
+            var parent = superview
+            while let node = parent, !(node is UIScrollView) { parent = node.superview }
+            guard let view = parent as? UIScrollView else { return }
+            queue?.viewport = view
+            guard view !== scroll else { return }
+            detach()
+            scroll = view
+            queue?.viewport = view
+            if #available(iOS 18.0, *) { return }
+            view.panGestureRecognizer.addTarget(self,action:#selector(panned(_:)))
+        }
+
+        func detach() {
+            momentum?.cancel()
+            momentum = nil
+            scroll?.panGestureRecognizer.removeTarget(self,action:#selector(panned(_:)))
+            if queue?.viewport === scroll { queue?.viewport = nil }
+            scroll = nil
+        }
+
+        @objc private func panned(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .began:
+                momentum?.cancel()
+                changed?(true,nil)
+            case .cancelled, .failed, .ended:
+                momentum?.cancel()
+                momentum = Task { @MainActor [weak self] in
+                    repeat {
+                        do { try await Task.sleep(for:.milliseconds(32)) } catch { return }
+                        guard let view = self?.scroll else { return }
+                        if view.isTracking || view.isDragging || view.isDecelerating { continue }
+                        let end = view.contentOffset.y + view.bounds.height - view.adjustedContentInset.bottom
+                        self?.changed?(false,end >= view.contentSize.height - 6)
+                        return
+                    } while !Task.isCancelled
+                }
+            default: break
+            }
+        }
     }
 }
