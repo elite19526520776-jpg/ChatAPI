@@ -16,7 +16,7 @@ extension ChatState {
         }
     }
 
-    func saveMemory(_ text: String, replacing item: SavedMemory? = nil) -> Bool {
+    func saveMemory(_ text: String, replacing item: SavedMemory? = nil, inChat: Bool = false) -> Bool {
         let value = text.trimmed
         guard !value.isEmpty, value.count <= 300 else {
             problem = "每条记忆请填写 1 到 300 个字。"
@@ -33,7 +33,22 @@ extension ChatState {
             list[i].updated = Date()
         } else {
             guard list.count < 32 else { problem = "最多保存 32 条记忆，请先删除不需要的内容。"; return false }
-            list.insert(SavedMemory(text:value),at:0)
+            let memory = SavedMemory(text:value)
+            list.insert(memory,at:0)
+            if inChat {
+                guard canUsePreferences else { return false }
+                var thread = chat
+                if thread.turns.isEmpty { thread.title = "对话记忆" }
+                thread.turns.append(Turn(user:false,text:"",memoryID:memory.id,memoryDate:memory.updated))
+                thread.updated = Date()
+                let saved = updateSettings { next in
+                    next.memories = list
+                    next.history.removeAll { $0.id == thread.id }
+                    next.history.insert(thread,at:0)
+                }
+                if saved { chat = thread }
+                return saved
+            }
         }
         return updateSettings { $0.memories = list }
     }
@@ -44,24 +59,106 @@ extension ChatState {
         show(.addMemory)
     }
 
-    // Handle explicit local commands before any search, model lookup, or history write.
+    // Only an explicit user action can create a memory. Neither model output nor
+    // web snippets are interpreted as commands, even when the user regenerates.
     func handleMemoryCommand() -> Bool {
         let input = draft.trimmed
-        let prefixes = ["请帮我记住","请记住","帮我记住","记住：","记住:", "记住 ", "/remember "]
-        let natural = input.hasPrefix("记住我") ? "记住" : nil
-        guard let prefix = prefixes.first(where:{ input.hasPrefix($0) }) ?? natural else { return false }
+        let command = writingMemory ? MemoryCommand(value:input) : MemoryCommand.parse(input)
+        guard let command else { return false }
         guard canUsePreferences else {
             problem = "临时和锁定聊天不会写入记忆。请在普通聊天中保存。"
             return true
         }
         guard files.isEmpty else { problem = "记忆仅支持文字，请先移除附件。"; return true }
-        let value = String(input.dropFirst(prefix.count).drop(while:{ $0.isWhitespace || "：:，,".contains($0) }))
-        if saveMemory(value) {
-            draft = ""
-            if panel == .voice { panel = nil }
-            notify(library.usesMemory ? "已记住 · 可在「更多」中管理" : "已保存，当前已暂停使用记忆")
+        guard saveMemory(command.value,inChat:true) else { return true }
+        draft = command.followUp
+        writingMemory = false
+        if panel == .voice && draft.isEmpty { panel = nil }
+        if !draft.isEmpty { notify(library.usesMemory ? "已写入记忆" : "已保存，记忆使用已暂停") }
+        return draft.isEmpty
+    }
+
+    func undoMemory(_ id: UUID,created: Date?) {
+        guard canUsePreferences,
+              let memory = library.memoryList.first(where:{ $0.id == id }),
+              memory.updated == created else { return }
+        if updateSettings({ $0.memories?.removeAll { $0.id == id } }) {
+            notify("已撤销这条记忆")
         }
-        return true
+    }
+}
+
+struct MemoryCommand {
+    let value: String
+    var followUp = ""
+
+    static func parse(_ input: String) -> Self? {
+        let prefixes = ["请帮我记住","请你记住","请记住","帮我记住","记住：","记住:","记住 ",
+                        "记一下：","记一下:","把这条写入记忆：","写入记忆：","写入记忆:","/remember "]
+        if input == "/remember" || input == "记住" { return Self(value:"") }
+        let lead = ["请帮我把","帮我把","请把","把","请将","将"]
+        let endings = ["写入记忆","存入记忆","保存到记忆","加入记忆","添加到记忆","记下来"]
+        let phrase = input.trimmingCharacters(in:CharacterSet(charactersIn:"。.!！ "))
+        if let start = lead.first(where:phrase.hasPrefix),let end = endings.first(where:phrase.hasSuffix) {
+            let value = String(phrase.dropFirst(start.count).dropLast(end.count)).trimmed
+            return Self(value:value)
+        }
+        let natural = ["记住我","记住以后","记住下次"].contains(where:input.hasPrefix) ? "记住" : nil
+        if let prefix = prefixes.first(where:input.hasPrefix) ?? natural {
+            let content = String(input.dropFirst(prefix.count).drop(while:{ $0.isWhitespace || "：:，,".contains($0) }))
+            if prefix == "/remember " { return Self(value:content) }
+            // Keep a combined request such as “请记住我叫小鹿，然后帮我写个简介”
+            // from silently swallowing the actual task.
+            if let split = content.range(of:#"[，,。；;！!\n]\s*(?:然后帮|然后请|然后给|然后查|接着帮|另外请|顺便帮|顺便查|顺便问|顺便给|再帮我|再请你|请帮我|现在请|/web )"#,
+                                         options:.regularExpression) {
+                let value = String(content[..<split.lowerBound]).trimmed
+                let question = String(content[content.index(after:split.lowerBound)...]).trimmed
+                if !value.isEmpty && !question.isEmpty { return Self(value:value,followUp:question) }
+            }
+            return Self(value:content)
+        }
+        let line = phrase
+        let suffixes = ["请记住","帮我记住","请你记住","记住这一点","请记住这一点","请保存到记忆","请写入记忆"]
+        for suffix in suffixes where line.hasSuffix(suffix) {
+            let before = String(line.dropLast(suffix.count)).trimmed
+            guard let separator = before.last, "。，,；;！!".contains(separator) else { continue }
+            let value = String(before.dropLast()).trimmed
+            if !value.isEmpty { return Self(value:value) }
+        }
+        return nil
+    }
+}
+
+struct MemoryReceipt: View {
+    @EnvironmentObject private var state: ChatState
+    let id: UUID
+    let created: Date?
+
+    var body: some View {
+        let item = state.library.memoryList.first { $0.id == id }
+        if !state.canUsePreferences {
+            Label("记忆已隐藏",systemImage:"lock").font(.footnote).foregroundStyle(.secondary)
+        } else if let item {
+            VStack(alignment:.leading,spacing:9) {
+                HStack {
+                    Label("已写入记忆",systemImage:"brain.head.profile").font(.subheadline.weight(.medium))
+                        .foregroundStyle(.indigo)
+                    Spacer(minLength:4)
+                    if item.updated == created {
+                        Button("撤销") { state.undoMemory(id,created:created) }.disabled(state.running)
+                    }
+                    Button("管理") { state.show(.memories) }
+                }
+                Text(item.text).font(.body).lineLimit(5).textSelection(.enabled)
+                Text(state.library.usesMemory && item.enabled ? "普通聊天会把这条记忆发给所选模型" : "已暂停在聊天中使用")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless).font(.footnote)
+            .padding(15).frame(maxWidth:.infinity,alignment:.leading)
+            .background(Color.indigo.opacity(0.065),in:RoundedRectangle(cornerRadius:20,style:.continuous))
+        } else {
+            Label("记忆已移除",systemImage:"checkmark.circle").font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -156,7 +253,7 @@ struct MemoriesScreen: View {
                     }
                 }
             } header: { Text("已保存 \(list.count) / 32") } footer: {
-                Text("在聊天中输入「记住：我喜欢先看示例」即可直接保存。也可长按自己的消息或点回答下的更多按钮。左滑条目可暂停或删除。")
+                Text("在输入栏点「＋ → 写入记忆」，或直接说「记住：我喜欢先看示例」。聊天里会出现可撤销的记忆卡片。也可以长按消息或点回答下的更多按钮。左滑条目可暂停或删除。")
             }
             if !list.isEmpty {
                 Button("清空所有记忆",role:.destructive) { clear = true }

@@ -113,7 +113,7 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.2.0")
+                LabeledContent("ChatAPI",value:"1.3.0")
                 Text("独立的第三方模型客户端。仅使用你自己填写的服务地址和 API Key。").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("设置")
@@ -303,8 +303,8 @@ struct VoiceRoom: View {
                     .frame(maxHeight:180)
             }
             Spacer()
-            if state.webEnabled {
-                Label("联网搜索 · Google 优先，Bing 备用",systemImage:"globe")
+            if state.searchMode != .off {
+                Label(state.searchMode == .automatic ? "联网搜索 · 由模型决定" : "每次搜索 · Google 优先",systemImage:"globe")
                     .font(.footnote).foregroundStyle(.blue)
             }
             TextField("点按话筒，说完后确认发送",text:$state.draft,axis:.vertical).lineLimit(1...5)
@@ -320,7 +320,7 @@ struct VoiceRoom: View {
                 Button(state.running ? "停止生成" : state.model == nil ? "配置模型" : "发送") {
                     speech.stopAll()
                     if state.running { state.stop() }
-                    else if state.model == nil { state.show(.models) }
+                    else if state.model == nil && !state.canSend { state.show(.models) }
                     else if let route = state.chat.route, route != (try? state.model?.endpoint().absoluteString) {
                         state.panel = nil
                         state.send()

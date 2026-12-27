@@ -27,6 +27,25 @@ enum APIStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum SearchMode: String, Codable, CaseIterable, Identifiable {
+    case automatic, always, off
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .automatic: return "由模型决定"
+        case .always: return "每次搜索"
+        case .off: return "关闭搜索"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .automatic: return "sparkles"
+        case .always: return "globe"
+        case .off: return "minus.circle"
+        }
+    }
+}
+
 enum Effort: String, CaseIterable, Codable, Identifiable {
     case standard = "", low, medium, high
     var id: String { rawValue }
@@ -119,6 +138,9 @@ struct Turn: Identifiable, Codable, Equatable {
     var searchEngine: String?
     var searchFailed: Bool?
     var skippedSearch: Bool?
+    // A receipt only references the local memory. It never contains a second copy.
+    var memoryID: UUID?
+    var memoryDate: Date?
     var sentText: String {
         ([text] + files.compactMap { item in
             item.text.map { "\n[附件 \(item.name)]\n\($0)\n[附件结束]" }
@@ -141,7 +163,7 @@ struct ThreadItem: Identifiable, Codable {
     var needsTitle: Bool?
     var shownTitle: String { locked ? "已锁定的聊天" : title }
     var exported: String {
-        turns.map { ($0.user ? "我" : ($0.model ?? "助手")) + "\n" + $0.sentText }.joined(separator: "\n\n")
+        turns.filter { $0.memoryID == nil }.map { ($0.user ? "我" : ($0.model ?? "助手")) + "\n" + $0.sentText }.joined(separator: "\n\n")
     }
     func matches(_ word: String) -> Bool {
         if word.isEmpty { return true }
@@ -191,7 +213,8 @@ struct Library: Codable {
     // Missing in archives created before 1.2.
     var clearGlass: Bool?
     var autoTitle: Bool?
-    var webByDefault: Bool?
+    var defaultSearch: SearchMode?
+    var preferredSearch: SearchMode { defaultSearch ?? .automatic }
     var personalization: Personalization?
     var memories: [SavedMemory]?
     var memoryEnabled: Bool?

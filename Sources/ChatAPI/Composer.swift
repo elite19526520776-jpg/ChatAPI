@@ -11,7 +11,7 @@ struct Composer: View {
     @State private var photos = false
     @State private var image: PhotosPickerItem?
     @State private var importing = false
-    private var expanded: Bool { focus.wrappedValue || state.canSend || speech.recording || importing }
+    private var expanded: Bool { focus.wrappedValue || state.writingMemory || state.canSend || speech.recording || importing }
 
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
@@ -25,17 +25,18 @@ struct Composer: View {
                     }.padding(.horizontal,12)
                 }.padding(.top,10)
             }
-            if state.webEnabled && expanded {
-                Button { state.show(.web) } label: {
-                    HStack(spacing:5) {
-                        Image(systemName:"globe")
-                        Text("Google 优先 · Bing 备用")
-                        Image(systemName:"chevron.right").font(.caption2)
-                    }.font(.footnote.weight(.medium)).foregroundStyle(.blue).padding(.horizontal,13)
-                        .frame(height:32).background(Color.blue.opacity(0.10),in:Capsule())
+            if state.writingMemory {
+                Button { state.writingMemory = false } label: {
+                    Label("写入记忆 · 本次保存不发给模型",systemImage:"brain.head.profile")
+                    Image(systemName:"xmark.circle.fill")
                 }
-                .buttonStyle(.plain).padding(.leading,12).padding(.top,10)
-                .accessibilityLabel("联网搜索设置，Google 优先，Bing 备用")
+                .font(.footnote.weight(.medium)).buttonStyle(.plain).foregroundStyle(.indigo)
+                .padding(.horizontal,12).frame(minHeight:34).background(Color.indigo.opacity(0.1),in:Capsule())
+                .padding(.leading,12).padding(.top,10).accessibilityHint("轻点退出记忆输入")
+            } else if expanded && state.searchMode == .always {
+                Label("每次搜索 · Google 优先",systemImage:"globe")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.blue)
+                    .padding(.horizontal,14).padding(.top,12)
             }
             // Keep the same native input mounted as the keyboard appears.
             TextField(state.message,text:$state.draft,axis:.vertical)
@@ -49,14 +50,21 @@ struct Composer: View {
                 .opacity(expanded ? 1 : 0).accessibilityHidden(!expanded)
             HStack(spacing:0) {
                 Menu {
-                    Button { photos = true } label: { Label("选择照片",systemImage:"photo") }
-                    Button { document = true } label: { Label("添加文本文件",systemImage:"doc") }
+                    if !state.writingMemory {
+                        Button { photos = true } label: { Label("选择照片",systemImage:"photo") }
+                        Button { document = true } label: { Label("添加文本文件",systemImage:"doc") }
+                    }
                     Button { state.show(.models) } label: { Label("模型管理",systemImage:"cpu") }
                     Button { state.show(.web) } label: { Label("联网搜索设置",systemImage:"globe") }
                     if state.canUsePreferences {
+                        Button {
+                            state.writingMemory = true
+                            focus.wrappedValue = true
+                        } label: { Label("写入记忆",systemImage:"plus.circle") }
+                            .disabled(state.running || state.writingMemory || !state.files.isEmpty || importing)
                         Button { state.show(.memories) } label: { Label("管理记忆",systemImage:"brain.head.profile") }
                     }
-                    if !state.hasChat {
+                    if !state.hasChat && !state.writingMemory {
                         Button { state.temporary.toggle() } label: {
                             Label(state.temporary ? "退出临时聊天" : "临时聊天",systemImage:"eyeglasses")
                         }
@@ -65,22 +73,42 @@ struct Composer: View {
                     Image(systemName:"plus").font(.system(size:21,weight:.medium))
                         .frame(width:45,height:45).contentShape(Rectangle())
                 }.foregroundStyle(.primary).accessibilityLabel("添加附件和管理模型")
-                Button {
-                    state.webEnabled.toggle()
-                    state.notify(state.webEnabled ? "已开启搜索 · 当前问题将发给搜索引擎" : "已关闭 Google / Bing 搜索")
-                } label: {
-                    Image(systemName:"globe").font(.system(size:20,weight:.medium))
-                        .foregroundStyle(state.webEnabled ? Color.blue : Color.primary)
-                        .frame(width:35,height:35)
-                        .background(Color.blue.opacity(state.webEnabled ? 0.14 : 0),in:Circle())
-                        .frame(width:44,height:44).contentShape(Circle())
+                if !state.writingMemory {
+                    Menu {
+                        Picker("当前聊天的联网方式",selection:$state.searchMode) {
+                            ForEach(SearchMode.allCases) { item in
+                                Label(item.title,systemImage:item.symbol).tag(item)
+                            }
+                        }
+                        Section {
+                            Text(state.usesProviderSearch && state.searchMode == .automatic
+                                ? "当前模型使用服务商内置搜索" : "优先 Google，失败时使用 Bing")
+                            Button { state.show(.web) } label: { Label("联网搜索设置",systemImage:"gearshape") }
+                        }
+                    } label: {
+                        ZStack(alignment:.topTrailing) {
+                            Image(systemName:"globe").font(.system(size:20,weight:.medium))
+                                .frame(width:34,height:34)
+                                .background(Color.blue.opacity(state.searchMode == .always ? 0.14 : 0),in:Circle())
+                            if state.searchMode == .automatic {
+                                Image(systemName:"sparkles").font(.system(size:10,weight:.bold))
+                                    .foregroundStyle(.blue).background(Color.paper,in:Circle())
+                            } else if state.searchMode == .off {
+                                Image(systemName:"minus.circle.fill").font(.caption2).background(Color.paper,in:Circle())
+                            }
+                        }.frame(width:44,height:44).contentShape(Circle())
+                    }
+                    .foregroundStyle(state.searchMode == .off ? Color.secondary : Color.blue)
+                    .accessibilityLabel("联网搜索")
+                    .accessibilityValue(state.searchMode.title)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("联网搜索")
-                .accessibilityValue(state.webEnabled ? "已开，Google 优先" : "已关")
-                .accessibilityAddTraits(state.webEnabled ? .isSelected : [])
                 if expanded {
-                    modelControl.lineLimit(1).layoutPriority(-1)
+                    if state.writingMemory {
+                        Text("\(state.draft.trimmed.count) / 300").font(.caption.monospacedDigit())
+                            .foregroundStyle(state.draft.trimmed.count > 300 ? Color.red : Color.secondary)
+                    } else {
+                        modelControl.lineLimit(1).layoutPriority(-1)
+                    }
                     Spacer(minLength:0)
                     if focus.wrappedValue && !state.canSend && !speech.recording {
                         RoundAction(name:"keyboard.chevron.compact.down",label:"收起键盘",size:16) { focus.wrappedValue = false }
@@ -111,7 +139,7 @@ struct Composer: View {
                         if state.running { state.stop() }
                         else { focus.wrappedValue = false; state.send() }
                     } label: {
-                        Image(systemName:state.running ? "stop.fill" : "arrow.up")
+                        Image(systemName:state.running ? "stop.fill" : (state.writingMemory ? "checkmark" : "arrow.up"))
                             .font(.system(size:state.running ? 13 : 18,weight:.bold))
                             .contentTransition(.symbolEffect(.replace))
                             .foregroundStyle(.white).frame(width:32,height:32)
@@ -120,7 +148,7 @@ struct Composer: View {
                             .frame(width:45,height:45).contentShape(Circle())
                     }
                     .buttonStyle(.plain).disabled(importing && !state.running)
-                    .accessibilityLabel(state.running ? "停止生成" : "发送")
+                    .accessibilityLabel(state.running ? "停止生成" : (state.writingMemory ? "保存到记忆" : "发送"))
                     .transition(reduce ? .opacity : .scale(scale:0.65).combined(with:.opacity))
                 }
             }.padding(.horizontal,1).padding(.bottom,expanded ? 1 : 0)
@@ -131,7 +159,8 @@ struct Composer: View {
         .animation(reduce ? nil : .snappy(duration:0.26),value:expanded)
         .animation(reduce ? nil : .snappy(duration:0.21),value:state.running)
         .animation(reduce ? nil : .snappy(duration:0.18),value:state.canSend)
-        .animation(reduce ? nil : .snappy(duration:0.20),value:state.webEnabled)
+        .animation(reduce ? nil : .snappy(duration:0.20),value:state.searchMode)
+        .animation(reduce ? nil : .smooth(duration:0.2),value:state.writingMemory)
         .photosPicker(isPresented:$photos,selection:$image,matching:.images)
         .onChange(of:image) { _, value in
             guard let value else { return }

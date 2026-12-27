@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 struct LiveFrame {
     var text = ""
@@ -12,12 +13,26 @@ struct LiveFrame {
     var waiting: Bool { text.isEmpty || searching || considering }
 }
 
+@MainActor
+private final class PlaybackTarget: NSObject {
+    weak var owner: StreamPlayback?
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else { link.invalidate(); return }
+        owner.display(link)
+    }
+}
+
 // One publisher for the active assistant row. Receiving a packet does not invalidate
 // the chat history, input controls or the rest of the screen.
 @MainActor
 final class StreamPlayback: ObservableObject {
     @Published private(set) var frame = LiveFrame()
-    private var clock: Task<Void,Never>?
+    private var clock: CADisplayLink?
+    private var lastFrame: CFTimeInterval?
+    private var letterCredit: Double = 0
+    private var fadeCredit: Double = 0
+    private var dirty = false
     private var document = LiveDocument()
     private var considering = false
     private var backlog = ""
@@ -25,7 +40,6 @@ final class StreamPlayback: ObservableObject {
     private var received = 0
     private var started = ContinuousClock.now
     private var firstText: Int?
-    private var packetVersion: UInt = 0
     private var searching = false
     private var sources: [Citation] = []
     private var closing = false
@@ -51,7 +65,7 @@ final class StreamPlayback: ObservableObject {
     }
 
     func receive(_ packet: Wire.Part) {
-        packetVersion &+= 1
+        dirty = true
         if let active = packet.searching {
             searching = active
             considering = !active
@@ -72,21 +86,48 @@ final class StreamPlayback: ObservableObject {
             received += packet.piece.count
         }
         guard clock == nil else { return }
-        clock = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                let version = self.packetVersion
-                self.advance()
-                do { try await Task.sleep(for:.milliseconds(24)) } catch { return }
-                if version == self.packetVersion && self.backlog.isEmpty && self.frame.trail.isEmpty {
-                    self.clock = nil
-                    return
-                }
-            }
-        }
+        let target = PlaybackTarget()
+        target.owner = self
+        let displayLink = CADisplayLink(target:target,selector:#selector(PlaybackTarget.tick(_:)))
+        // Let iOS pick the actual refresh rate, including during touch tracking.
+        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum:30,maximum:120,preferred:60)
+        displayLink.add(to:.main,forMode:.common)
+        clock = displayLink
     }
 
-    private func advance(immediate: Bool = false) {
+    private func stopClock() {
+        clock?.invalidate()
+        clock = nil
+        lastFrame = nil
+        fadeCredit = 0
+        letterCredit = 0
+    }
+
+    fileprivate func display(_ link: CADisplayLink) {
+        guard link === clock else { return }
+        let now = link.targetTimestamp
+        let elapsed = min(0.05,max(0.001,now - (lastFrame ?? link.timestamp)))
+        lastFrame = now
+        // Track elapsed time rather than counting frames on 60/90/120 Hz displays.
+        // Small network bursts ease in. A growing queue shortens the catch-up time.
+        if !backlog.isEmpty {
+            let target = closing ? 0.042 : 0.115
+            letterCredit += elapsed * max(52,Double(received)/target)
+            if frame.text.isEmpty { letterCredit = max(1,letterCredit) }
+        }
+        fadeCredit += elapsed * 60
+        let age = Int(fadeCredit)
+        fadeCredit -= Double(age)
+        let canAppend = !backlog.isEmpty && (!smooth || letterCredit >= 1)
+        if dirty || canAppend || (age > 0 && !frame.trail.isEmpty) {
+            advance(age:age)
+        }
+        if backlog.isEmpty { letterCredit = 0 }
+        if backlog.isEmpty && frame.trail.isEmpty && !dirty { stopClock() }
+    }
+
+    private func advance(age: Int = 0,immediate: Bool = false) {
+        dirty = false
         var next = frame
         if !notes.isEmpty {
             next.thought += notes
@@ -95,12 +136,13 @@ final class StreamPlayback: ObservableObject {
         next.searching = searching
         next.seconds = firstText
         next.considering = considering
-        next.trail = immediate ? [] : frame.trail.compactMap { $0 < 6 ? $0 + 1 : nil }
-        if !backlog.isEmpty {
-            let step = max(1,(received + 7) / (closing ? 3 : 9))
-            let complete = immediate || !smooth || received <= step || received > 4096
+        next.trail = immediate ? [] : frame.trail.compactMap { $0 + age < 7 ? $0 + age : nil }
+        if !backlog.isEmpty && (immediate || !smooth || letterCredit >= 1) {
+            let step = max(1,Int(letterCredit))
+            let complete = immediate || !smooth || received <= step || received > 8192
             let chunk = complete ? backlog[...] : backlog.prefix(step)
             let count = chunk.count
+            letterCredit = max(0,letterCredit - Double(count))
             next.text.append(contentsOf:chunk)
             if !immediate {
                 next.blocks = document.append(chunk)
@@ -128,8 +170,7 @@ final class StreamPlayback: ObservableObject {
     }
 
     func finish(_ original: Turn) -> Turn {
-        clock?.cancel()
-        clock = nil
+        stopClock()
         advance(immediate:true)
         var completed = original
         completed.text = frame.text
@@ -143,8 +184,8 @@ final class StreamPlayback: ObservableObject {
     }
 
     func clear() {
-        clock?.cancel()
-        clock = nil
+        stopClock()
+        dirty = false
         backlog = ""; received = 0; notes = ""
         document = LiveDocument()
         firstText = nil; sources = []; searching = false; considering = false

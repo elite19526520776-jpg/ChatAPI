@@ -7,13 +7,15 @@ struct WebSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("普通聊天默认联网",isOn:Binding(get:{ state.library.webByDefault == true },set:{ value in
-                    if state.updateSettings({ $0.webByDefault = value }), state.canUsePreferences {
-                        state.webEnabled = value
+                Picker("普通聊天默认方式",selection:Binding(get:{ state.library.preferredSearch },set:{ value in
+                    if state.updateSettings({ $0.defaultSearch = value }),state.canUsePreferences {
+                        state.searchMode = value
                     }
-                }))
+                })) {
+                    ForEach(SearchMode.allCases) { mode in Label(mode.title,systemImage:mode.symbol).tag(mode) }
+                }.pickerStyle(.inline)
             } footer: {
-                Text("也可点输入栏的地球切换当前聊天，或输入 /web 加空格和问题，只搜索一次。临时和锁定聊天需手动开启。")
+                Text("默认由当前模型判断是否需要查证。普通问题可直接回复，需要搜索时会再请求一次模型，可能额外计费。点输入栏的地球可单独设置当前聊天，或输入 /web 加空格和问题只搜一次。临时和锁定聊天默认关闭。")
             }
             Section("搜索顺序") {
                 LabeledContent("首选",value:"Google")
@@ -22,8 +24,9 @@ struct WebSettings: View {
             Section {
                 Label("搜索结果会标注来源",systemImage:"link")
                 Text("Google 加载失败、超时或没有可用摘要时，会自动尝试 Bing。若两者均不可用，可重试或选择不联网回答。")
-                Text("搜索仅发送当前问题的前 240 个字，不会附加历史、附件、记忆或模型密钥。请避免搜索私密内容。搜索引擎可能记录查询。")
+                Text("使用 Google / Bing 时，仅用当前问题前 240 字查询，不会附加历史、附件、记忆或模型密钥。搜索引擎可能记录查询，涉及隐私时请选择关闭搜索。")
                 Text("模型会收到搜索结果的标题、链接和摘要，可能增加用量。来源可在回答下方查看。")
+                Text("若在 Responses 模型设置中另行开启服务商内置搜索，自动模式由服务商选择搜索引擎和查询内容。「每次搜索」与 /web 始终使用 Google 优先的顺序。")
             }.font(.subheadline)
         }.navigationTitle("联网搜索")
     }

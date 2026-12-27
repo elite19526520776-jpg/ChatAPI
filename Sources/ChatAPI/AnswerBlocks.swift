@@ -97,7 +97,14 @@ struct LiveDocument {
     private var fixed: [AnswerBlock] = []
     private var paragraph = ""
     private var line = ""
-    private var inFence = false
+    private var language: String?
+    private var code = ""
+
+    private mutating func commitParagraph() {
+        guard !paragraph.isEmpty else { return }
+        fixed.append(contentsOf:AnswerBlock.parse(paragraph,live:false))
+        paragraph = ""
+    }
 
     mutating func append(_ chunk: Substring) -> [AnswerBlock] {
         for character in chunk {
@@ -105,18 +112,48 @@ struct LiveDocument {
                 line.append(character)
                 continue
             }
-            if line.trimmed.hasPrefix("\u{60}\u{60}\u{60}") { inFence.toggle() }
-            if !inFence && line.trimmed.isEmpty {
-                if !paragraph.isEmpty {
-                    fixed.append(contentsOf:AnswerBlock.parse(paragraph,live:false))
-                    paragraph = ""
+            let trimmed = line.trimmed
+            if trimmed.hasPrefix("\u{60}\u{60}\u{60}") {
+                if let language {
+                    if code.last == "\n" { code.removeLast() }
+                    fixed.append(.code(language,code))
+                    self.language = nil
+                    code = ""
+                } else {
+                    commitParagraph()
+                    language = String(trimmed.dropFirst(3))
                 }
+            } else if language != nil {
+                code += line + "\n"
+            } else if trimmed.isEmpty {
+                commitParagraph()
             } else {
                 paragraph += line + "\n"
             }
             line = ""
         }
+        // Completed code lines need no further Markdown scanning on each frame.
+        if let language {
+            let closing = line.trimmed.hasPrefix("\u{60}\u{60}\u{60}")
+            return fixed + [.code(language,closing ? code : code + line)]
+        }
         return fixed + AnswerBlock.parse(paragraph + line,live:true)
+    }
+}
+
+// Cache only one uncolored value per mounted text block. Fade frames can reuse
+// its Markdown runs, without keeping a global cache of past or private messages.
+private final class InlineStyle: ObservableObject {
+    private var key: String?
+    private var base = AttributedString()
+
+    func formatted(_ value: String) -> AttributedString {
+        if key != value {
+            key = value
+            base = (try? AttributedString(markdown:value,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace)))
+                ?? AttributedString(value)
+        }
+        return base
     }
 }
 
@@ -125,16 +162,14 @@ private struct InlineAnswer: View, Equatable {
     var trail: [Int] = []
     @Environment(\.colorScheme) private var scheme
     var markdown = true
+    @StateObject private var cache = InlineStyle()
 
     nonisolated static func == (lhs: Self,rhs: Self) -> Bool {
         lhs.value == rhs.value && lhs.trail == rhs.trail && lhs.markdown == rhs.markdown
     }
 
     private var styled: AttributedString {
-        var result = AttributedString(value)
-        if markdown, let rich = try? AttributedString(markdown:value,options:.init(interpretedSyntax:.inlineOnlyPreservingWhitespace)) {
-            result = rich
-        }
+        var result = markdown ? cache.formatted(value) : AttributedString(value)
         // Rebase from the end after each mutation. AttributedString indices
         // need not survive a run split. Do not dim settled words on a new burst.
         for (offset,age) in trail.enumerated() {

@@ -15,7 +15,8 @@ struct Transcript: View {
         if anchor != nil || animated { cancelScroll() }
         guard pendingScroll == nil else { return }
         pendingScroll = Task { @MainActor in
-            do { try await Task.sleep(for:.milliseconds(24)) } catch { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
             pendingScroll = nil
             guard !dragging else { return }
             withAnimation(animated && !reduce ? .snappy(duration:0.31) : nil) {
@@ -48,28 +49,34 @@ struct Transcript: View {
     }
 
     @ViewBuilder private func row(_ turn: Turn) -> some View {
-        if turn.user { UserText(turn:turn) }
+        if let id = turn.memoryID { MemoryReceipt(id:id,created:turn.memoryDate) }
+        else if turn.user { UserText(turn:turn) }
         else { Reply(turn:turn,isLast:state.chat.turns.last?.id == turn.id) }
+    }
+
+    @ViewBuilder
+    private func messages(_ turns: [Turn],split: Int,height: CGFloat,pin: Bool) -> some View {
+        if split > 0 {
+            LazyVStack(alignment:.leading,spacing:31) {
+                ForEach(turns[..<split]) { turn in row(turn).id(turn.id) }
+            }
+            .padding(.bottom,31)
+        }
+        VStack(alignment:.leading,spacing:31) {
+            ForEach(turns[split...]) { turn in row(turn).id(turn.id) }
+        }
+        .frame(minHeight:pin ? max(0,height - 32) : nil,alignment:.topLeading)
     }
 
     var body: some View {
         GeometryReader { frame in
             ScrollViewReader { proxy in
                 let turns = state.chat.turns
-                let split = turns.lastIndex(where:\.user) ?? turns.startIndex
-                let pin = state.running || state.lastSent == turns[split...].first?.id
+                let split = turns.lastIndex(where:{ $0.user || $0.memoryID != nil }) ?? turns.startIndex
+                let pin = state.running || (state.lastSent != nil && state.lastSent == turns[split...].first?.id)
                 ScrollView {
                     VStack(alignment:.leading,spacing:0) {
-                        if split > 0 {
-                            LazyVStack(alignment:.leading,spacing:31) {
-                                ForEach(turns[..<split]) { turn in row(turn).id(turn.id) }
-                            }
-                            .padding(.bottom,31)
-                        }
-                        VStack(alignment:.leading,spacing:31) {
-                            ForEach(turns[split...]) { turn in row(turn).id(turn.id) }
-                        }
-                        .frame(minHeight:pin ? max(0,frame.size.height - 32) : 0,alignment:.topLeading)
+                        messages(turns,split:split,height:frame.size.height,pin:pin)
                         Color.clear.frame(height:16).id(bottom)
                             .onGeometryChange(for:Bool.self) { edge in
                                 edge.frame(in:.named("feed")).maxY <= frame.size.height + 45
@@ -86,12 +93,15 @@ struct Transcript: View {
                 .coordinateSpace(name:"feed")
                 .scrollDismissesKeyboard(.interactively)
                 .scrollClipDisabled()
-                .simultaneousGesture(DragGesture(minimumDistance:10).onChanged { value in
-                    guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                    if !dragging { dragging = true; cancelScroll() }
-                    follow = false
-                }.onEnded { _ in
-                    if dragging { dragging = false; follow = nearEnd }
+                .modifier(TrackUserScroll { active in
+                    if active {
+                        dragging = true
+                        follow = false
+                        cancelScroll()
+                    } else if dragging {
+                        dragging = false
+                        follow = nearEnd
+                    }
                 })
                 .simultaneousGesture(TapGesture().onEnded { focus.wrappedValue = false })
                 .onAppear { position(proxy) }
@@ -112,6 +122,34 @@ struct Transcript: View {
                 .animation(reduce ? nil : .snappy(duration:0.19),value:nearEnd)
                 .onDisappear { cancelScroll() }
             }
+        }
+    }
+}
+
+// Newer systems report momentum separately, so an incoming token cannot
+// jump the list back to the bottom while a flick is still decelerating.
+private struct TrackUserScroll: ViewModifier {
+    let change: (Bool) -> Void
+    @State private var vertical = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _,phase in
+                switch phase {
+                case .interacting, .decelerating: change(true)
+                case .idle: change(false)
+                default: break
+                }
+            }
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance:10).onChanged { value in
+                if !vertical && abs(value.translation.height) > abs(value.translation.width) {
+                    vertical = true
+                    change(true)
+                }
+            }.onEnded { _ in
+                if vertical { vertical = false; change(false) }
+            })
         }
     }
 }

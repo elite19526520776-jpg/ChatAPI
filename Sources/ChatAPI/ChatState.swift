@@ -23,7 +23,9 @@ final class ChatState: ObservableObject {
     @Published var destination: UUID?
     var folder = ""
     var memoryDraft = ""
-    @Published var webEnabled = false
+    @Published var writingMemory = false
+    @Published var searchMode: SearchMode = .automatic
+    var usesProviderSearch: Bool { model?.style == .responses && model?.webSearch == true }
     var canUsePreferences: Bool { !temporary && !chat.locked }
     @Published var titleJobs: [UUID:Task<Void,Never>] = [:]
     @Published var confirmRoute = false
@@ -53,21 +55,22 @@ final class ChatState: ObservableObject {
     var model: Profile? { library.active }
     var canSend: Bool { !draft.trimmed.isEmpty || !files.isEmpty }
     var hasChat: Bool { !chat.turns.isEmpty }
-    var message: String { hasChat ? "发送消息" : "有问题，随便问" }
+    var message: String { writingMemory ? "写下希望记住的内容" : (hasChat ? "发送消息" : "有问题，随便问") }
     var history: [ThreadItem] { library.history.filter { !$0.archived }.sorted { $0.updated > $1.updated } }
     var tint: ColorScheme? { library.appearance == 0 ? nil : (library.appearance == 1 ? .light : .dark) }
 
     init() { reload() }
 
     func reload() {
-        do { library = try Disk.load(); webEnabled = library.webByDefault == true; loadError = nil }
+        do { library = try Disk.load(); searchMode = library.preferredSearch; loadError = nil }
         catch { loadError = "本机记录暂时无法读取，请解锁后重试。原数据已保留。\n" + error.localizedDescription }
     }
 
     func save() {
         guard loadError == nil else { return }
-        do { try Disk.save(library) }
-        catch { problem = "未保存本次变动。\n" + error.localizedDescription }
+        Disk.saveLater(library) { [weak self] error in
+            self?.problem = "一次本机保存失败。\n" + error
+        }
     }
 
     func record(touch: Bool = true) {
@@ -132,8 +135,9 @@ final class ChatState: ObservableObject {
             self.draft = ""
             self.files = []
             self.memoryDraft = ""
+            self.writingMemory = false
             self.temporary = privateMode
-            self.webEnabled = !privateMode && !item.locked && self.library.webByDefault == true
+            self.searchMode = privateMode || item.locked ? .off : self.library.preferredSearch
             self.more = false
             self.lastSent = nil
             self.chat = self.library.history.first(where:{ $0.id == item.id }) ?? item
@@ -202,7 +206,8 @@ final class ChatState: ObservableObject {
         folder = ""
         lastSent = nil
         memoryDraft = ""
-        webEnabled = library.webByDefault == true
+        writingMemory = false
+        searchMode = library.preferredSearch
         playback.clear()
         destination = nil
     }
@@ -250,13 +255,19 @@ final class ChatState: ObservableObject {
         let question = again ? (chat.turns.last(where:\.user)?.text ?? "") :
             (once ? String(raw.dropFirst(4)).trimmed : raw)
         let previous = again ? chat.turns.last : nil
-        let online = !withoutWeb && (again ? previous?.searchedWeb == true : (once || webEnabled))
-        if online && question.isEmpty {
-            problem = "请输入搜索词，或关闭地球按钮后直接发送附件。"
+        if previous?.memoryID != nil { return }
+        let mode: SearchMode
+        if withoutWeb || previous?.skippedSearch == true { mode = .off }
+        else if once || previous?.searchFailed == true { mode = .always }
+        else { mode = searchMode }
+
+        if mode == .always && question.isEmpty {
+            problem = "请输入搜索词，或把地球菜单改为「由模型决定」后直接发送附件。"
             return
         }
         guard var config = model else { show(.models); return }
-        if online || withoutWeb || previous?.skippedSearch == true { config.webSearch = false }
+        let provider = mode == .automatic && usesProviderSearch && !question.isEmpty
+        config.webSearch = provider
         guard let endpoint = try? config.endpoint() else { show(.models); return }
         if !approved, let last = chat.route, last != endpoint.absoluteString {
             retry = again
@@ -272,7 +283,7 @@ final class ChatState: ObservableObject {
             if chat.turns.last?.user == false { chat.turns.removeLast() }
             guard chat.turns.last?.user == true else { return }
         } else {
-            if chat.turns.isEmpty {
+            if !chat.turns.contains(where:\.user) && chat.needsTitle == nil {
                 let line = question.split(separator:"\n").first.map(String.init) ?? files.first?.name ?? "新聊天"
                 chat.title = String(line.prefix(24))
                 chat.needsTitle = canUsePreferences && library.autoTitle != false
@@ -293,34 +304,16 @@ final class ChatState: ObservableObject {
         running = true
         let persona = library.instructions(for:chat,temporary:temporary)
         let index = chat.turns.count
-        chat.turns.append(Turn(user:false,text:"",model:config.label,searchedWeb:online,
+        chat.turns.append(Turn(user:false,text:"",model:config.label,searchedWeb:false,
                                skippedSearch:withoutWeb || previous?.skippedSearch == true))
         let requestedModel = config
         job = Task { [weak self] in
-            var searching = online
+            guard let self,self.jobID == tag else { return }
             do {
-                var turns = context
-                var instructions = persona
-                if online {
-                    let results = try await SearchResults.find(question) { [weak self] engine in
-                        guard let self,self.jobID == tag else { return }
-                        self.chat.turns[index].searchEngine = engine.rawValue
-                        self.playback.startSearch(engine)
-                    }
-                    guard let self,self.jobID == tag else { return }
-                    try Task.checkCancellation()
-                    let attachment = try results.context()
-                    turns[turns.count-1].text += attachment
-                    instructions += "\n\n" + SearchResults.instructions
-                    self.playback.endSearch(results.links)
-                    searching = false
-                }
-                try Task.checkCancellation()
-                let response = try await Client.answer(requestedModel,key:key,turns:turns,persona:instructions) { [weak self] packet in
-                    guard let self, self.jobID == tag else { return }
-                    self.playback.receive(packet)
-                }
-                guard let self, self.jobID == tag else { return }
+                let response = try await self.generate(mode:mode,config:requestedModel,key:key,
+                                                       context:context,persona:persona,question:question,
+                                                       tag:tag,index:index)
+                guard self.jobID == tag else { return }
                 try await self.playback.settle()
                 guard self.jobID == tag else { return }
                 self.chat.turns[index] = self.playback.finish(self.chat.turns[index])
@@ -328,18 +321,60 @@ final class ChatState: ObservableObject {
                 if self.panel == .voice { self.speech.read(response) }
                 self.scheduleTitle(config:requestedModel,key:key)
             } catch {
-                guard let self, self.jobID == tag else { return }
+                guard self.jobID == tag else { return }
                 self.chat.turns[index] = self.playback.finish(self.chat.turns[index])
-                self.chat.turns[index].searchFailed = searching
                 self.chat.turns[index].note = error.localizedDescription
             }
-            guard let self, self.jobID == tag else { return }
+            guard self.jobID == tag else { return }
             self.running = false
             self.playback.clear()
             self.jobID = nil
             self.job = nil
             self.record()
         }
+    }
+
+    private func generate(mode: SearchMode,config: Profile,key: String,context: [Turn],
+                          persona: String,question: String,tag: UUID,index: Int) async throws -> String {
+        let receive: @MainActor (Wire.Part) -> Void = { [weak self] packet in
+            guard let self,self.jobID == tag else { return }
+            self.playback.receive(packet)
+        }
+        if mode != .always {
+            let decide = mode == .automatic && config.webSearch != true && !question.isEmpty
+            do {
+                return try await Client.answer(config,key:key,turns:context,persona:persona,
+                                               decideSearch:decide,update:receive)
+            } catch is SearchDecision.Requested {
+                // No answer text has been published. Discard the decision pass's
+                // timing and any provider-supplied summary before starting search.
+                guard jobID == tag else { throw CancellationError() }
+                try Task.checkCancellation()
+                playback.begin(smooth:config.stream)
+            }
+        }
+        guard jobID == tag else { throw CancellationError() }
+        try Task.checkCancellation()
+        chat.turns[index].searchedWeb = true
+        let results: SearchResults
+        do {
+            results = try await SearchResults.find(question) { [weak self] engine in
+                guard let self,self.jobID == tag else { return }
+                self.chat.turns[index].searchEngine = engine.rawValue
+                self.playback.startSearch(engine)
+            }
+        } catch {
+            if jobID == tag { chat.turns[index].searchFailed = true }
+            throw error
+        }
+        guard jobID == tag else { throw CancellationError() }
+        try Task.checkCancellation()
+        var turns = context
+        turns[turns.count-1].text += try results.context()
+        playback.endSearch(results.links)
+        // The second call cannot trigger another search.
+        return try await Client.answer(config,key:key,turns:turns,
+                                       persona:persona + "\n\n" + SearchResults.instructions,update:receive)
     }
 
     func allowRoute() { send(again:retry,approved:true,withoutWeb:retryWithoutWeb) }

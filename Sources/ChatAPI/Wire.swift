@@ -23,6 +23,7 @@ enum Wire {
         let system = [config.prompt.trimmed, persona.trimmed].filter { !$0.isEmpty }.joined(separator: "\n")
         let style = config.style
         var messages: [Object] = turns.compactMap { turn in
+            guard turn.memoryID == nil else { return nil }
             let text = turn.sentText
             let photos = turn.files.compactMap(\.jpeg)
             guard !text.isEmpty || !photos.isEmpty else { return nil }

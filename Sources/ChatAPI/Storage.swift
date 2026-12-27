@@ -77,7 +77,25 @@ enum Disk {
         return try JSONDecoder().decode(Library.self,from:data)
     }
 
+    // Serialize snapshots and transactional writes on one FIFO queue. A slow
+    // autosave cannot finish after a later delete, settings change or key update.
+    private static let writer = DispatchQueue(label:"ChatAPI.library.writer",qos:.utility)
+
+    static func saveLater(_ snapshot: Library,failed: @escaping @MainActor (String) -> Void) {
+        writer.async {
+            do { try write(snapshot) }
+            catch {
+                let message = error.localizedDescription
+                DispatchQueue.main.async { failed(message) }
+            }
+        }
+    }
+
     static func save(_ library: Library) throws {
+        try writer.sync { try write(library) }
+    }
+
+    private static func write(_ library: Library) throws {
         let file = try url()
         let key = try encryptionKey(create:!FileManager.default.fileExists(atPath:file.path))
         let data = try JSONEncoder().encode(library)

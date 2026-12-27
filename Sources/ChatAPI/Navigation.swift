@@ -3,17 +3,16 @@ import SwiftUI
 struct SidePanel: View {
     @EnvironmentObject var state: ChatState
     @State private var expanded = false
-    @State private var offset: CGFloat = 0
-    private var pins: [ThreadItem] { state.history.filter(\.pinned) }
-    private var recent: [ThreadItem] { state.history.filter { !$0.pinned } }
-
     var body: some View {
+        let history = state.history
+        let pins = history.filter(\.pinned)
+        let recent = history.filter { !$0.pinned }
         ZStack(alignment:.bottom) {
             Rectangle().fill(.thinMaterial).ignoresSafeArea()
                 .overlay(LinearGradient(colors:[Color.paper.opacity(0.38),Color.paper.opacity(0.11)],startPoint:.leading,endPoint:.trailing).ignoresSafeArea())
                 .onTapGesture { state.sidebar = false }
             ScrollView {
-                VStack(alignment:.leading,spacing:0) {
+                LazyVStack(alignment:.leading,spacing:0) {
                     SideLink(icon:"house",title:"首页") { state.more = false; state.sidebar = false }
                     SideLink(icon:nil,title:"小鹿") { state.show(.deer) }
                     SideLink(icon:"circle.grid.2x2",title:"更多") { state.sidebar = false; state.more = true }
@@ -67,13 +66,7 @@ struct SidePanel: View {
                 Image(systemName:"xmark").font(.system(size:16,weight:.medium)).foregroundStyle(.secondary).frame(width:44,height:44)
             }.accessibilityLabel("关闭侧栏").frame(maxHeight:.infinity,alignment:.top).padding(.top,6).padding(.trailing,12)
         }
-        .offset(x:offset)
-        .simultaneousGesture(DragGesture(minimumDistance:18).onChanged { drag in
-            if abs(drag.translation.width) > abs(drag.translation.height) { offset = min(0,drag.translation.width) }
-        }.onEnded { drag in
-            if drag.translation.width < -65 { state.sidebar = false }
-            withAnimation(.snappy) { offset = 0 }
-        })
+        .modifier(SidebarDrag { state.sidebar = false })
     }
 
     private func row(_ item: ThreadItem,pin: Bool) -> some View {
@@ -85,6 +78,28 @@ struct SidePanel: View {
                 Spacer(minLength:0)
             }.frame(height:48).contentShape(Rectangle())
         }
+    }
+}
+
+// Isolate interactive offsets from history sorting and row construction.
+private struct SidebarDrag: ViewModifier {
+    let close: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var offset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.offset(x:offset)
+            .simultaneousGesture(DragGesture(minimumDistance:14).onChanged { drag in
+                guard !reduce,abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                offset = min(0,drag.translation.width)
+            }.onEnded { drag in
+                let horizontal = abs(drag.translation.width) > abs(drag.translation.height)
+                if horizontal && (drag.translation.width < -65 || drag.predictedEndTranslation.width < -165) {
+                    close()
+                } else {
+                    withAnimation(reduce ? nil : .spring(duration:0.28,bounce:0.12)) { offset = 0 }
+                }
+            })
     }
 }
 

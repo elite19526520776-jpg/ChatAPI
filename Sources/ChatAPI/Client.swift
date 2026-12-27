@@ -25,8 +25,12 @@ enum Client {
     }
 
     static func answer(_ config: Profile, key: String, turns: [Turn], persona: String,
+                       decideSearch: Bool = false,
                        update: @escaping @MainActor (Wire.Part) -> Void) async throws -> String {
-        let request = try Wire.request(config,key:key,turns:turns,persona:persona)
+        try Task.checkCancellation()
+        let system = decideSearch ? persona + "\n\n" + SearchDecision.instructions : persona
+        let request = try Wire.request(config,key:key,turns:turns,persona:system)
+        var decision = SearchDecision(enabled:decideSearch)
         let (stream,response) = try await session.bytes(for: request)
         defer { stream.task.cancel() }
         try Wire.validate(response)
@@ -39,12 +43,14 @@ enum Client {
         }
         for try await line in stream.lines {
             try Task.checkCancellation()
-            let more = try reader.read(line)
+            let chunk = try reader.read(line)
+            let more = try decision.consume(chunk,finished:reader.done)
             output += more
             await publish(reader.packet(more))
             if reader.done { break }
         }
-        let tail = try reader.finish()
+        let remaining = try reader.finish()
+        let tail = try decision.consume(remaining,finished:!reader.cutShort)
         output += tail
         await publish(reader.packet(tail))
         try Task.checkCancellation()

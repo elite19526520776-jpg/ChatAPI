@@ -23,19 +23,9 @@ extension Color {
         UIColor(red:0.75,green:0.9,blue:1,alpha:1) : UIColor(red:0.105,green:0.37,blue:0.54,alpha:1) })
 }
 
-// A short defocus during tab changes, kept separate from the glass surface itself.
-private struct Defocus: ViewModifier {
-    let amount: CGFloat
-    func body(content: Content) -> some View {
-        content.blur(radius:amount * 6)
-            .scaleEffect(1 - 0.022 * amount)
-            .opacity(1 - Double(amount))
-    }
-}
-
 extension AnyTransition {
     static var softSwap: AnyTransition {
-        .modifier(active:Defocus(amount:1),identity:Defocus(amount:0))
+        .opacity.combined(with:.offset(y:8))
     }
 }
 
@@ -81,7 +71,7 @@ struct RootScreen: View {
     @FocusState var focused: Bool
     @State private var suggestions = false
     @Namespace private var tabMotion
-    private var motion: Animation? { reduce ? nil : .snappy(duration:0.27) }
+    private var motion: Animation? { reduce ? nil : .smooth(duration:0.25) }
 
     var body: some View {
         Group {
@@ -128,7 +118,8 @@ struct RootScreen: View {
         .onChange(of:state.temporary) { _,value in
             suggestions = false
             state.memoryDraft = ""
-            state.webEnabled = !value && !state.chat.locked && state.library.webByDefault == true
+            state.writingMemory = false
+            state.searchMode = state.canUsePreferences ? state.library.preferredSearch : .off
         }
         .onChange(of:state.more) { _,value in
             focused = false
@@ -259,7 +250,7 @@ struct RootScreen: View {
                     if state.hasChat {
                         RoundAction(name:"ellipsis",label:"聊天菜单",size:20) { focused = false; state.menu = true }
                             .transition(.opacity.combined(with:.scale))
-                    } else if focused || state.temporary {
+                    } else if (focused || state.temporary) && !state.writingMemory {
                         RoundAction(name:"eyeglasses",label:state.temporary ? "退出临时聊天" : "临时聊天") {
                             state.temporary.toggle()
                             state.notify(state.temporary ? "临时聊天不保存到历史" : "已关闭临时聊天")

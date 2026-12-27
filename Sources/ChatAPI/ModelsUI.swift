@@ -144,7 +144,7 @@ struct ModelEditor: View {
                 if profile.style == .responses {
                     Toggle("请求思考摘要",isOn:Binding(get:{ profile.reasoningSummary == true },set:{ profile.reasoningSummary = $0 }))
                     Toggle("服务商内置搜索",isOn:Binding(get:{ profile.webSearch == true },set:{ profile.webSearch = $0 }))
-                    Text("仅适用于支持这些选项的 Responses 服务。内置搜索由服务商选择引擎，可能计费。使用输入栏的 Google / Bing 搜索时会暂停内置搜索。")
+                    Text("仅适用于支持这些选项的 Responses 服务。开启后，「由模型决定」改用服务商的搜索工具，引擎由服务商选定，可能计费。关闭后使用 Google，失败时尝试 Bing。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if profile.style != .messages {
