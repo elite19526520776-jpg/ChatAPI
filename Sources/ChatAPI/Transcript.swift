@@ -129,9 +129,17 @@ struct UserText: View {
                 ForEach(turn.files) { item in FileBadge(item:item) }
                 if !turn.text.isEmpty {
                     Text(turn.text).font(.system(size:17)).lineSpacing(4)
-                        .foregroundStyle(Color.bubbleInk).textSelection(.enabled)
+                        .foregroundStyle(Color.bubbleInk)
                         .padding(.vertical,12).padding(.horizontal,16)
                         .background(Color.bubble.opacity(flying ? 0 : 1),in:RoundedRectangle(cornerRadius:23,style:.continuous))
+                }
+            }
+            .contextMenu {
+                if !turn.text.isEmpty {
+                    Button { UIPasteboard.general.string = turn.text } label: { Label("复制",systemImage:"doc.on.doc") }
+                    if state.canUsePreferences {
+                        Button { state.prepareMemory(turn.text) } label: { Label("保存到记忆",systemImage:"brain.head.profile") }
+                    }
                 }
             }
             .scaleEffect(flying ? 0.96 : 1,anchor:.leading)
@@ -175,10 +183,18 @@ struct Reply: View {
                 Text(note).font(.subheadline).foregroundStyle(.secondary)
                 if isLast {
                     HStack(spacing:16) {
-                        Button("重新生成") { state.send(again:true) }
-                        Button("模型设置") { state.show(.models) }
+                        if turn.searchFailed == true {
+                            Button("重试搜索") { state.send(again:true) }
+                            Button("不联网回答") { state.send(again:true,withoutWeb:true) }
+                        } else {
+                            Button("重新生成") { state.send(again:true) }
+                            Button("模型设置") { state.show(.models) }
+                        }
                     }.font(.subheadline)
                 }
+            }
+            if !streaming,let sources = turn.sources,!sources.isEmpty {
+                SourceLinks(sources:sources,engine:turn.searchEngine).buttonStyle(.plain).foregroundStyle(.secondary)
             }
             if !streaming && !turn.text.isEmpty {
                 HStack(spacing:2) {
@@ -202,12 +218,12 @@ struct Reply: View {
                         if isLast && !state.running {
                             Button { state.send(again:true) } label: { Label("重新生成",systemImage:"arrow.clockwise") }
                         }
+                        if state.canUsePreferences {
+                            Button { state.prepareMemory(turn.text) } label: { Label("保存到记忆",systemImage:"brain.head.profile") }
+                        }
                         Button { state.draft = turn.text } label: { Label("放入输入框",systemImage:"text.cursor") }
                         if let model = turn.model { Text("模型 · " + model) }
                     } label: { icon("ellipsis") }.accessibilityLabel("更多操作")
-                    if let sources = turn.sources, !sources.isEmpty {
-                        SourceLinks(sources:sources).padding(.leading,7)
-                    }
                 }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.leading,-6)
             }
         }.font(.system(size:17)).frame(maxWidth:.infinity,alignment:.leading)

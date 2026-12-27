@@ -117,8 +117,7 @@ struct ChatMenu: View {
                 }
                 .frame(width:min(bounds.size.width-32,251))
                 .clipShape(RoundedRectangle(cornerRadius:35,style:.continuous))
-                .background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:35,style:.continuous))
-                .frost(35)
+                .frost(35,readable:true)
                 .padding(.trailing,27).padding(.top,3).padding(.bottom,12)
             }
         }

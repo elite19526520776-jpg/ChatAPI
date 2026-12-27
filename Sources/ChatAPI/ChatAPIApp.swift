@@ -8,6 +8,7 @@ struct ChatAPIApp: App {
             RootScreen(state:state,speech:state.speech)
                 .environmentObject(state)
                 .preferredColorScheme(state.tint)
+                .environment(\.clearChatGlass,state.library.clearGlass == true)
         }
     }
 }
@@ -20,53 +21,6 @@ extension Color {
         UIColor(red:0.918,green:0.965,blue:0.995,alpha:1) })
     static let bubbleInk = Color(uiColor:UIColor { $0.userInterfaceStyle == .dark ?
         UIColor(red:0.75,green:0.9,blue:1,alpha:1) : UIColor(red:0.105,green:0.37,blue:0.54,alpha:1) })
-}
-
-struct Frost: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var solid
-    @Environment(\.colorSchemeContrast) private var contrast
-    let radius: CGFloat
-    var interactive: Bool
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius:radius,style:.continuous)
-        if solid || contrast == .increased {
-            content
-                .background(Color(uiColor:.secondarySystemBackground),in:shape)
-                .overlay(shape.strokeBorder(.primary.opacity(0.23),lineWidth:0.7).allowsHitTesting(false))
-        } else {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                content
-                    .background(Color.paper.opacity(scheme == .dark ? 0.19 : 0.09),in:shape)
-                    .glassEffect(interactive ? .clear.interactive() : .clear, in:shape)
-            } else {
-                material(content,shape)
-            }
-            #else
-            material(content,shape)
-            #endif
-        }
-    }
-
-    private func material(_ content: Content,_ shape: RoundedRectangle) -> some View {
-        content.background {
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(Color.paper.opacity(0.10)))
-                .overlay(shape.strokeBorder(LinearGradient(colors:[
-                    .white.opacity(scheme == .light ? 0.94 : 0.27),.primary.opacity(0.09),
-                    .white.opacity(scheme == .light ? 0.50 : 0.13)
-                ],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:0.8))
-                .shadow(color:.black.opacity(scheme == .light ? 0.08 : 0.22),radius:10,y:4)
-        }
-    }
-}
-
-extension View {
-    func frost(_ radius: CGFloat = 24, interactive: Bool = false) -> some View {
-        modifier(Frost(radius:radius,interactive:interactive))
-    }
 }
 
 // A short defocus during tab changes, kept separate from the glass surface itself.
@@ -139,8 +93,9 @@ struct RootScreen: View {
                 surface
             }
         }
-        .sheet(item:$state.panel,onDismiss:{ state.speech.stopAll() }) { panel in
+        .sheet(item:$state.panel,onDismiss:{ state.speech.stopAll(); state.memoryDraft = "" }) { panel in
             Sheets(panel:panel)
+                .environment(\.clearChatGlass,state.library.clearGlass == true)
                 .environmentObject(state)
                 .presentationDragIndicator(.visible)
                 .preferredColorScheme(state.tint)
@@ -159,18 +114,22 @@ struct RootScreen: View {
         .alert("发送至新接口？",isPresented:$state.confirmRoute) {
             Button("取消",role:.cancel) {}
             Button("确认发送") { state.allowRoute() }
-        } message: { Text("将把这段聊天的历史和附件发送到 \(state.model?.host ?? "")。") }
+        } message: { Text("将把这段聊天的历史、附件和启用的个人偏好与记忆发送到 \(state.model?.host ?? "")。") }
         .alert("重命名聊天",isPresented:$state.askTitle) {
             TextField("标题",text:$state.newTitle)
             Button("取消",role:.cancel) {}
             Button("保存") {
                 if !state.newTitle.trimmed.isEmpty {
-                    state.chat.title = String(state.newTitle.trimmed.prefix(64)); state.record(touch:false)
+                    state.renameCurrent(state.newTitle)
                 }
             }
         }
         .onChange(of:state.hasChat) { _,_ in suggestions = false }
-        .onChange(of:state.temporary) { _,_ in suggestions = false }
+        .onChange(of:state.temporary) { _,value in
+            suggestions = false
+            state.memoryDraft = ""
+            state.webEnabled = !value && !state.chat.locked && state.library.webByDefault == true
+        }
         .onChange(of:state.more) { _,value in
             focused = false
             suggestions = false
@@ -197,7 +156,7 @@ struct RootScreen: View {
 
     private var surface: some View {
         ZStack {
-            Color.paper.ignoresSafeArea()
+            ChatBackdrop().ignoresSafeArea().allowsHitTesting(false)
             ZStack {
                 Group {
                     if state.hasChat {
@@ -219,12 +178,7 @@ struct RootScreen: View {
                 }
             }
             .safeAreaInset(edge:.top,spacing:0) {
-                topBar
-                    .background {
-                        LinearGradient(colors:[Color.paper.opacity(0.8),Color.paper.opacity(0.32),.clear],
-                                       startPoint:.top,endPoint:.bottom)
-                            .ignoresSafeArea(edges:.top).allowsHitTesting(false)
-                    }
+                topBar.glassGroup()
             }
             .safeAreaInset(edge:.bottom,spacing:0) {
                 VStack(spacing:0) {
@@ -238,11 +192,9 @@ struct RootScreen: View {
                     }
                 }
                 .background {
-                    LinearGradient(stops:[
-                        .init(color:.clear,location:0),.init(color:Color.paper.opacity(0.6),location:0.33),
-                        .init(color:Color.paper.opacity(0.95),location:0.63),.init(color:.paper,location:1)
-                    ],startPoint:.top,endPoint:.bottom)
-                        .padding(.top,-22).ignoresSafeArea(edges:.bottom).allowsHitTesting(false)
+                    LinearGradient(colors:[.clear,Color.paper.opacity(0.12),Color.paper.opacity(0.40)],
+                                   startPoint:.top,endPoint:.bottom)
+                        .padding(.top,-16).ignoresSafeArea(edges:.bottom).allowsHitTesting(false)
                 }
             }
             .accessibilityHidden(state.sidebar || state.menu)
@@ -293,7 +245,10 @@ struct RootScreen: View {
                 RoundAction(name:"gearshape",label:"设置") { state.show(.settings) }
                     .frost(interactive:true)
             } else if !suggestions {
-                if state.temporary || state.chat.deer || state.chat.locked {
+                if state.hasChat && state.canUsePreferences {
+                    conversationTitle
+                    Spacer()
+                } else if state.temporary || state.chat.deer || state.chat.locked {
                     Text(state.temporary ? "临时聊天" : (state.chat.locked ? "已锁定" : "小鹿"))
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                         .padding(.horizontal,13).frame(height:32).frost(17)
@@ -315,6 +270,32 @@ struct RootScreen: View {
                 .animation(motion,value:state.hasChat)
             }
         }.padding(.horizontal,16).padding(.top,3).padding(.bottom,8)
+    }
+
+    private var conversationTitle: some View {
+        Button {
+            focused = false
+            state.newTitle = state.chat.title
+            state.askTitle = true
+        } label: {
+            HStack(spacing:5) {
+                if state.chat.deer { DeerMark().frame(width:15,height:15) }
+                if state.titleJobs[state.chat.id] != nil {
+                    Image(systemName:"sparkles").font(.caption).foregroundStyle(.blue)
+                        .symbolEffect(.pulse,isActive:!reduce)
+                }
+                Text(state.chat.title).font(.subheadline.weight(.medium))
+                    .lineLimit(1).truncationMode(.tail)
+                    .contentTransition(.opacity)
+            }
+            .padding(.horizontal,13).frame(height:33)
+            .frost(17,interactive:true).frame(minHeight:44).contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("对话标题，" + state.chat.title)
+        .accessibilityHint("轻点重命名")
+        .animation(motion,value:state.chat.title)
+        .padding(.horizontal,5)
     }
 
     private var searchBar: some View {
@@ -343,7 +324,7 @@ struct RootScreen: View {
             }
         }
         .font(.system(size:20,weight:.semibold)).buttonStyle(.plain)
-        .padding(.top,15).padding(.bottom,4)
+        .padding(5).frost(28).padding(.top,11).padding(.bottom,4)
         .animation(motion,value:state.chat.deer)
     }
 
@@ -353,7 +334,8 @@ struct RootScreen: View {
             icon().frame(width:66,height:41).contentShape(Capsule())
                 .background {
                     if active {
-                        Capsule().fill(.primary.opacity(0.082))
+                        Capsule().fill(Color.accentColor.opacity(0.14))
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.40),lineWidth:0.65))
                             .matchedGeometryEffect(id:"tab",in:tabMotion)
                     }
                 }

@@ -5,6 +5,7 @@ struct LiveFrame {
     var thought = ""
     var seconds: Int?
     var searching = false
+    var searchLabel = "正在搜索网页"
     var blocks: [AnswerBlock] = []
     var trail: [Int] = []
     var considering = false
@@ -37,13 +38,27 @@ final class StreamPlayback: ObservableObject {
         started = .now
     }
 
+    func startSearch(_ engine: SearchEngine) {
+        searching = true
+        frame.searchLabel = engine == .google ? "正在搜索 Google" : "Google 暂不可用，正在搜索 Bing"
+        frame.searching = true
+    }
+
+    func endSearch(_ results: [Citation]) {
+        // Do not attribute time spent loading search results to model thinking.
+        started = .now
+        receive(Wire.Part(searching:false,sources:results))
+    }
+
     func receive(_ packet: Wire.Part) {
         packetVersion &+= 1
         if let active = packet.searching {
             searching = active
             considering = !active
         }
-        sources += packet.sources
+        for item in packet.sources where !sources.contains(where:{ $0.url == item.url }) {
+            sources.append(item)
+        }
         if !packet.thought.isEmpty {
             notes += packet.thought
             considering = true
@@ -120,7 +135,9 @@ final class StreamPlayback: ObservableObject {
         completed.text = frame.text
         if !frame.thought.trimmed.isEmpty { completed.thought = frame.thought.trimmed }
         let time = firstText ?? elapsed
-        if completed.thought != nil || time >= 5 { completed.thinkingSeconds = time }
+        if !(completed.searchedWeb == true && sources.isEmpty) && (completed.thought != nil || time >= 5) {
+            completed.thinkingSeconds = time
+        }
         completed.sources = sources.isEmpty ? nil : sources
         return completed
     }

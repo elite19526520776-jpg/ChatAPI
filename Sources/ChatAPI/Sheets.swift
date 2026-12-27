@@ -9,6 +9,10 @@ struct Sheets: View {
                 switch panel {
                 case .models: ModelsList()
                 case .settings: Preferences()
+                case .personalize: PersonalizationScreen(state.library.preferences)
+                case .memories: MemoriesScreen()
+                case .addMemory: MemoryEditor(initial:state.memoryDraft)
+                case .web: WebSettings()
                 case .deer: DeerSettings()
                 case .projects: Projects(adding:false)
                 case .project: Projects(adding:true)
@@ -44,8 +48,10 @@ struct MoreScreen: View {
                 tile("已归档","archivebox.fill",.orange) { state.show(.archive) }
                 tile("语音对话","waveform.circle.fill",.teal) { state.more = false; state.show(.voice) }
                 tile("小鹿人设","person.crop.circle.fill",.purple) { state.show(.deer) }
+                tile("个性化","slider.horizontal.3",.pink) { state.show(.personalize) }
+                tile("记忆","brain.head.profile",.indigo) { state.show(.memories) }
                 tile("聊天附件","paperclip",.green) { state.show(.files) }
-                tile("设置","slider.horizontal.3",.pink) { state.show(.settings) }
+                tile("设置","gearshape.fill",.gray) { state.show(.settings) }
             }
             .padding(.horizontal,20).padding(.vertical,22)
         }.scrollClipDisabled()
@@ -87,6 +93,19 @@ struct Preferences: View {
                     Text("跟随系统").tag(0); Text("浅色").tag(1); Text("深色").tag(2)
                 }.onChange(of:state.library.appearance) { _,_ in state.save() }
             }
+            GlassSettings()
+            Section("聊天") {
+                NavigationLink { PersonalizationScreen(state.library.preferences) } label: {
+                    Label("个性化",systemImage:"slider.horizontal.3")
+                }
+                NavigationLink { MemoriesScreen() } label: { Label("记忆",systemImage:"brain.head.profile") }
+                NavigationLink { WebSettings() } label: { Label("联网搜索",systemImage:"globe") }
+            }
+            Section {
+                Toggle("模型自动命名对话",isOn:Binding(get:{ state.library.autoTitle != false },set:state.setAutomaticTitles))
+            } footer: {
+                Text("首轮回答完成后，用当前模型概括中文标题，例如「设计应用图标」。会额外发送一次首轮问答节选，可能计费。保留手动标题，跳过临时和锁定聊天。")
+            }
             Section {
                 NavigationLink { Archive() } label: { Label("已归档",systemImage:"archivebox") }
                 NavigationLink { Projects(adding:false) } label: { Label("我的项目",systemImage:"folder") }
@@ -94,7 +113,7 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.1.0")
+                LabeledContent("ChatAPI",value:"1.2.0")
                 Text("独立的第三方模型客户端。仅使用你自己填写的服务地址和 API Key。").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("设置")
@@ -284,6 +303,10 @@ struct VoiceRoom: View {
                     .frame(maxHeight:180)
             }
             Spacer()
+            if state.webEnabled {
+                Label("联网搜索 · Google 优先，Bing 备用",systemImage:"globe")
+                    .font(.footnote).foregroundStyle(.blue)
+            }
             TextField("点按话筒，说完后确认发送",text:$state.draft,axis:.vertical).lineLimit(1...5)
                 .disabled(speech.recording).padding().frost(22)
             HStack(spacing:24) {

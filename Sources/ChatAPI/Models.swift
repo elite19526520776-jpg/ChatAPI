@@ -98,6 +98,7 @@ struct PayloadFile: Codable, Identifiable, Equatable {
 struct Citation: Identifiable, Codable, Equatable {
     let url: URL
     let title: String
+    var snippet: String?
     var id: URL { url }
     var host: String { url.host ?? "" }
 }
@@ -114,6 +115,10 @@ struct Turn: Identifiable, Codable, Equatable {
     var thought: String?
     var thinkingSeconds: Int?
     var sources: [Citation]?
+    var searchedWeb: Bool?
+    var searchEngine: String?
+    var searchFailed: Bool?
+    var skippedSearch: Bool?
     var sentText: String {
         ([text] + files.compactMap { item in
             item.text.map { "\n[附件 \(item.name)]\n\($0)\n[附件结束]" }
@@ -133,6 +138,7 @@ struct ThreadItem: Identifiable, Codable {
     var deer = false
     var route: String?
     var modelID: UUID?
+    var needsTitle: Bool?
     var shownTitle: String { locked ? "已锁定的聊天" : title }
     var exported: String {
         turns.map { ($0.user ? "我" : ($0.model ?? "助手")) + "\n" + $0.sentText }.joined(separator: "\n\n")
@@ -144,6 +150,37 @@ struct ThreadItem: Identifiable, Codable {
     }
 }
 
+struct SavedMemory: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var text: String
+    var enabled = true
+    var updated = Date()
+}
+
+struct Personalization: Codable, Equatable {
+    var enabled = true
+    var name = ""
+    var occupation = ""
+    var about = ""
+    var language = "跟随提问"
+    var tone = "自然"
+    var length = "自动"
+    var instructions = ""
+
+    var prompt: String {
+        guard enabled else { return "" }
+        var lines = [String]()
+        if !name.trimmed.isEmpty { lines.append("称呼用户为「\(name.trimmed)」。") }
+        if !occupation.trimmed.isEmpty { lines.append("用户身份或职业：\(occupation.trimmed)") }
+        if !about.trimmed.isEmpty { lines.append("用户背景：\(about.trimmed)") }
+        if language != "跟随提问" { lines.append("优先使用\(language)作答。") }
+        if tone != "自然" { lines.append("语气：\(tone)。") }
+        if length != "自动" { lines.append("回答篇幅：\(length)。") }
+        if !instructions.trimmed.isEmpty { lines.append(instructions.trimmed) }
+        return lines.joined(separator:"\n")
+    }
+}
+
 struct Library: Codable {
     var models: [Profile] = []
     var selected: UUID?
@@ -151,5 +188,30 @@ struct Library: Codable {
     var projects: [String] = []
     var persona = "你叫小鹿，是一位温暖、机灵的中文助手。和用户自然交流，先回答关键问题，遇到不确定的信息要说明。"
     var appearance = 0
+    // Missing in archives created before 1.2.
+    var clearGlass: Bool?
+    var autoTitle: Bool?
+    var webByDefault: Bool?
+    var personalization: Personalization?
+    var memories: [SavedMemory]?
+    var memoryEnabled: Bool?
+
+    var preferences: Personalization { personalization ?? Personalization() }
+    var memoryList: [SavedMemory] { memories ?? [] }
+    var usesMemory: Bool { memoryEnabled ?? true }
+
+    func instructions(for thread: ThreadItem, temporary: Bool) -> String {
+        var parts = thread.deer ? [persona] : []
+        if !temporary && !thread.locked {
+            let customization = preferences.prompt
+            if !customization.isEmpty { parts.append(customization) }
+            let saved = memoryList.filter(\.enabled)
+            if usesMemory && !saved.isEmpty {
+                let notes = saved.map { "• " + $0.text }.joined(separator:"\n")
+                parts.append("用户主动保存的记忆，作为相关背景参考。请优先遵循本次要求，避免主动复述无关隐私。\n" + notes)
+            }
+        }
+        return parts.joined(separator:"\n\n")
+    }
     var active: Profile? { models.first(where: { $0.id == selected }) ?? models.first }
 }

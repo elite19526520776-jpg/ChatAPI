@@ -25,14 +25,14 @@ struct ReplyContent: View {
         VStack(alignment:.leading,spacing:15) {
             if starting || !thought.isEmpty || (time ?? 0) >= 5 {
                 ThinkingRow(thought:thought,seconds:time,waiting:starting,
-                            searching:frame.searching,expanded:$expanded)
+                            searching:frame.searching,searchLabel:frame.searchLabel,expanded:$expanded)
                     .transition(.opacity)
             }
             if !source.isEmpty {
                 RichReply(source:source,liveBlocks:live ? frame.blocks : nil,trail:frame.trail)
                     .equatable().transition(.opacity)
                 if live && frame.waiting {
-                    ShimmerLabel(title:frame.searching ? "正在搜索网页" : "正在思考",web:frame.searching)
+                    ShimmerLabel(title:frame.searching ? frame.searchLabel : "正在思考",web:frame.searching)
                 }
             }
         }
@@ -47,6 +47,7 @@ struct ThinkingRow: View {
     let seconds: Int?
     let waiting: Bool
     var searching = false
+    var searchLabel = "正在搜索网页"
     @Binding var expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -57,7 +58,7 @@ struct ThinkingRow: View {
             } label: {
                 HStack(spacing:5) {
                     if waiting {
-                        ShimmerLabel(title:searching ? "正在搜索网页" : "正在思考",web:searching)
+                        ShimmerLabel(title:searching ? searchLabel : "正在思考",web:searching)
                     } else {
                         let time = seconds ?? 0
                         Text(time > 0 ? "思考了 \(time)s" : "思考摘要")
@@ -112,6 +113,7 @@ struct ShimmerLabel: View {
 
 struct SourceLinks: View {
     let sources: [Citation]
+    var engine: String?
     @State private var presented = false
     var body: some View {
         Button { presented = true } label: {
@@ -123,19 +125,23 @@ struct SourceLinks: View {
                             .background(Color.bubble,in:Circle()).overlay(Circle().stroke(Color.paper,lineWidth:1.5))
                     }
                 }
-                Text("来源").font(.system(size:13,weight:.medium))
+                Text(engine.map { "\($0) · \(sources.count) 个来源" } ?? "来源").font(.system(size:13,weight:.medium))
             }.frame(height:36).contentShape(Rectangle())
         }.accessibilityLabel("\(sources.count) 个来源")
             .sheet(isPresented:$presented) {
                 NavigationStack {
-                    List(sources) { item in
+                    List(Array(sources.enumerated()),id:\.element.id) { index,item in
                         Link(destination:item.url) {
                             VStack(alignment:.leading,spacing:5) {
-                                Text(item.title.isEmpty ? item.host : item.title).foregroundStyle(.primary).lineLimit(3)
+                                Text("[\(index+1)] \(item.title.isEmpty ? item.host : item.title)")
+                                    .font(.headline).foregroundStyle(.primary).lineLimit(3)
+                                if let snippet = item.snippet {
+                                    Text(snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(6)
+                                }
                                 Text(item.url.absoluteString).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
-                    }.navigationTitle("来源").navigationBarTitleDisplayMode(.inline)
+                    }.navigationTitle(engine.map { $0 + " 搜索来源" } ?? "来源").navigationBarTitleDisplayMode(.inline)
                         .toolbar { Button("完成") { presented = false } }
                 }.presentationDetents([.medium,.large])
             }
@@ -146,7 +152,7 @@ struct VoicePlayback: View {
     @ObservedObject var playback: StreamPlayback
     var body: some View {
         if playback.frame.waiting {
-            ShimmerLabel(title:playback.frame.searching ? "正在搜索网页" : "正在思考",web:playback.frame.searching)
+            ShimmerLabel(title:playback.frame.searching ? playback.frame.searchLabel : "正在思考",web:playback.frame.searching)
         }
         if !playback.frame.text.isEmpty {
             ScrollViewReader { proxy in

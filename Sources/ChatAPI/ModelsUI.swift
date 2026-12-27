@@ -143,8 +143,8 @@ struct ModelEditor: View {
                 Toggle("流式输出",isOn:$profile.stream)
                 if profile.style == .responses {
                     Toggle("请求思考摘要",isOn:Binding(get:{ profile.reasoningSummary == true },set:{ profile.reasoningSummary = $0 }))
-                    Toggle("允许模型联网搜索",isOn:Binding(get:{ profile.webSearch == true },set:{ profile.webSearch = $0 }))
-                    Text("仅适用于支持这些选项的 Responses 服务。搜索可能另行计费。")
+                    Toggle("服务商内置搜索",isOn:Binding(get:{ profile.webSearch == true },set:{ profile.webSearch = $0 }))
+                    Text("仅适用于支持这些选项的 Responses 服务。内置搜索由服务商选择引擎，可能计费。使用输入栏的 Google / Bing 搜索时会暂停内置搜索。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if profile.style != .messages {

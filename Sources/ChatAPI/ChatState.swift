@@ -2,7 +2,7 @@ import SwiftUI
 import LocalAuthentication
 
 enum Panel: String, Identifiable {
-    case models, settings, deer, projects, project, files, find, search, archive, voice, folder
+    case models, settings, deer, projects, project, files, find, search, archive, voice, folder, personalize, memories, web, addMemory
     var id: String { rawValue }
 }
 
@@ -22,6 +22,10 @@ final class ChatState: ObservableObject {
     @Published var loadError: String?
     @Published var destination: UUID?
     var folder = ""
+    var memoryDraft = ""
+    @Published var webEnabled = false
+    var canUsePreferences: Bool { !temporary && !chat.locked }
+    @Published var titleJobs: [UUID:Task<Void,Never>] = [:]
     @Published var confirmRoute = false
     @Published var confirmDelete = false
     @Published var confirmReplace = false
@@ -44,6 +48,7 @@ final class ChatState: ObservableObject {
     private var jobID: UUID?
     private var toastJob: Task<Void,Never>?
     private var retry = false
+    private var retryWithoutWeb = false
     private var queuedChange: (() -> Void)?
     var model: Profile? { library.active }
     var canSend: Bool { !draft.trimmed.isEmpty || !files.isEmpty }
@@ -55,7 +60,7 @@ final class ChatState: ObservableObject {
     init() { reload() }
 
     func reload() {
-        do { library = try Disk.load(); loadError = nil }
+        do { library = try Disk.load(); webEnabled = library.webByDefault == true; loadError = nil }
         catch { loadError = "本机记录暂时无法读取，请解锁后重试。原数据已保留。\n" + error.localizedDescription }
     }
 
@@ -126,10 +131,12 @@ final class ChatState: ObservableObject {
             self.speech.stopAll()
             self.draft = ""
             self.files = []
+            self.memoryDraft = ""
             self.temporary = privateMode
+            self.webEnabled = !privateMode && !item.locked && self.library.webByDefault == true
             self.more = false
             self.lastSent = nil
-            self.chat = item
+            self.chat = self.library.history.first(where:{ $0.id == item.id }) ?? item
             if let id = item.modelID, self.library.models.contains(where:{ $0.id == id }) {
                 self.library.selected = id
             }
@@ -176,6 +183,8 @@ final class ChatState: ObservableObject {
         let id = chat.id
         authorize { [weak self] in
             guard let self, self.chat.id == id else { return }
+            self.cancelTitle(id)
+            self.chat.needsTitle = false
             self.chat.locked.toggle()
             self.record(touch:false)
             if self.chat.locked { self.reset(); self.notify("聊天已锁定") }
@@ -192,11 +201,14 @@ final class ChatState: ObservableObject {
         newTitle = ""
         folder = ""
         lastSent = nil
+        memoryDraft = ""
+        webEnabled = library.webByDefault == true
         playback.clear()
         destination = nil
     }
 
     func deleteCurrent() {
+        cancelTitle(chat.id)
         stop()
         library.history.removeAll { $0.id == chat.id }
         save()
@@ -229,13 +241,26 @@ final class ChatState: ObservableObject {
         playback.clear()
     }
 
-    func send(again: Bool = false, approved: Bool = false) {
+    func send(again: Bool = false, approved: Bool = false, withoutWeb: Bool = false) {
         guard !running, (again ? hasChat : canSend) else { return }
         speech.stopAll()
-        guard let config = model else { show(.models); return }
+        if !again && handleMemoryCommand() { return }
+        let raw = draft.trimmed
+        let once = !again && (raw == "/web" || raw.hasPrefix("/web "))
+        let question = again ? (chat.turns.last(where:\.user)?.text ?? "") :
+            (once ? String(raw.dropFirst(4)).trimmed : raw)
+        let previous = again ? chat.turns.last : nil
+        let online = !withoutWeb && (again ? previous?.searchedWeb == true : (once || webEnabled))
+        if online && question.isEmpty {
+            problem = "请输入搜索词，或关闭地球按钮后直接发送附件。"
+            return
+        }
+        guard var config = model else { show(.models); return }
+        if online || withoutWeb || previous?.skippedSearch == true { config.webSearch = false }
         guard let endpoint = try? config.endpoint() else { show(.models); return }
         if !approved, let last = chat.route, last != endpoint.absoluteString {
             retry = again
+            retryWithoutWeb = withoutWeb
             confirmRoute = true
             return
         }
@@ -248,10 +273,11 @@ final class ChatState: ObservableObject {
             guard chat.turns.last?.user == true else { return }
         } else {
             if chat.turns.isEmpty {
-                let line = draft.trimmed.split(separator:"\n").first.map(String.init) ?? files.first?.name ?? "新聊天"
+                let line = question.split(separator:"\n").first.map(String.init) ?? files.first?.name ?? "新聊天"
                 chat.title = String(line.prefix(24))
+                chat.needsTitle = canUsePreferences && library.autoTitle != false
             }
-            chat.turns.append(Turn(user:true,text:draft.trimmed,files:files))
+            chat.turns.append(Turn(user:true,text:question,files:files))
             lastSent = chat.turns.last?.id
             sendOrigin = panel == .voice ? .zero : composerFrame
             files = []; draft = ""
@@ -265,12 +291,32 @@ final class ChatState: ObservableObject {
         jobID = tag
         playback.begin(smooth:config.stream)
         running = true
-        let persona = chat.deer ? library.persona : ""
+        let persona = library.instructions(for:chat,temporary:temporary)
         let index = chat.turns.count
-        chat.turns.append(Turn(user:false,text:"",model:config.label))
+        chat.turns.append(Turn(user:false,text:"",model:config.label,searchedWeb:online,
+                               skippedSearch:withoutWeb || previous?.skippedSearch == true))
+        let requestedModel = config
         job = Task { [weak self] in
+            var searching = online
             do {
-                let response = try await Client.answer(config,key:key,turns:context,persona:persona) { [weak self] packet in
+                var turns = context
+                var instructions = persona
+                if online {
+                    let results = try await SearchResults.find(question) { [weak self] engine in
+                        guard let self,self.jobID == tag else { return }
+                        self.chat.turns[index].searchEngine = engine.rawValue
+                        self.playback.startSearch(engine)
+                    }
+                    guard let self,self.jobID == tag else { return }
+                    try Task.checkCancellation()
+                    let attachment = try results.context()
+                    turns[turns.count-1].text += attachment
+                    instructions += "\n\n" + SearchResults.instructions
+                    self.playback.endSearch(results.links)
+                    searching = false
+                }
+                try Task.checkCancellation()
+                let response = try await Client.answer(requestedModel,key:key,turns:turns,persona:instructions) { [weak self] packet in
                     guard let self, self.jobID == tag else { return }
                     self.playback.receive(packet)
                 }
@@ -280,9 +326,11 @@ final class ChatState: ObservableObject {
                 self.chat.turns[index] = self.playback.finish(self.chat.turns[index])
                 self.chat.turns[index].text = response
                 if self.panel == .voice { self.speech.read(response) }
+                self.scheduleTitle(config:requestedModel,key:key)
             } catch {
                 guard let self, self.jobID == tag else { return }
                 self.chat.turns[index] = self.playback.finish(self.chat.turns[index])
+                self.chat.turns[index].searchFailed = searching
                 self.chat.turns[index].note = error.localizedDescription
             }
             guard let self, self.jobID == tag else { return }
@@ -294,5 +342,5 @@ final class ChatState: ObservableObject {
         }
     }
 
-    func allowRoute() { send(again:retry, approved:true) }
+    func allowRoute() { send(again:retry,approved:true,withoutWeb:retryWithoutWeb) }
 }

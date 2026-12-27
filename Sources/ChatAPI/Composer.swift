@@ -25,6 +25,18 @@ struct Composer: View {
                     }.padding(.horizontal,12)
                 }.padding(.top,10)
             }
+            if state.webEnabled && expanded {
+                Button { state.show(.web) } label: {
+                    HStack(spacing:5) {
+                        Image(systemName:"globe")
+                        Text("Google 优先 · Bing 备用")
+                        Image(systemName:"chevron.right").font(.caption2)
+                    }.font(.footnote.weight(.medium)).foregroundStyle(.blue).padding(.horizontal,13)
+                        .frame(height:32).background(Color.blue.opacity(0.10),in:Capsule())
+                }
+                .buttonStyle(.plain).padding(.leading,12).padding(.top,10)
+                .accessibilityLabel("联网搜索设置，Google 优先，Bing 备用")
+            }
             // Keep the same native input mounted as the keyboard appears.
             TextField(state.message,text:$state.draft,axis:.vertical)
                 .focused(focus).lineLimit(1...6).font(.system(size:17))
@@ -40,6 +52,10 @@ struct Composer: View {
                     Button { photos = true } label: { Label("选择照片",systemImage:"photo") }
                     Button { document = true } label: { Label("添加文本文件",systemImage:"doc") }
                     Button { state.show(.models) } label: { Label("模型管理",systemImage:"cpu") }
+                    Button { state.show(.web) } label: { Label("联网搜索设置",systemImage:"globe") }
+                    if state.canUsePreferences {
+                        Button { state.show(.memories) } label: { Label("管理记忆",systemImage:"brain.head.profile") }
+                    }
                     if !state.hasChat {
                         Button { state.temporary.toggle() } label: {
                             Label(state.temporary ? "退出临时聊天" : "临时聊天",systemImage:"eyeglasses")
@@ -49,8 +65,22 @@ struct Composer: View {
                     Image(systemName:"plus").font(.system(size:21,weight:.medium))
                         .frame(width:45,height:45).contentShape(Rectangle())
                 }.foregroundStyle(.primary).accessibilityLabel("添加附件和管理模型")
+                Button {
+                    state.webEnabled.toggle()
+                    state.notify(state.webEnabled ? "已开启搜索 · 当前问题将发给搜索引擎" : "已关闭 Google / Bing 搜索")
+                } label: {
+                    Image(systemName:"globe").font(.system(size:20,weight:.medium))
+                        .foregroundStyle(state.webEnabled ? Color.blue : Color.primary)
+                        .frame(width:35,height:35)
+                        .background(Color.blue.opacity(state.webEnabled ? 0.14 : 0),in:Circle())
+                        .frame(width:44,height:44).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("联网搜索")
+                .accessibilityValue(state.webEnabled ? "已开，Google 优先" : "已关")
+                .accessibilityAddTraits(state.webEnabled ? .isSelected : [])
                 if expanded {
-                    modelControl
+                    modelControl.lineLimit(1).layoutPriority(-1)
                     Spacer(minLength:0)
                     if focus.wrappedValue && !state.canSend && !speech.recording {
                         RoundAction(name:"keyboard.chevron.compact.down",label:"收起键盘",size:16) { focus.wrappedValue = false }
@@ -69,7 +99,7 @@ struct Composer: View {
                 if speech.recording {
                     RoundAction(name:"stop.circle.fill",label:"结束听写",size:29) { speech.stopRecording() }
                         .foregroundStyle(.red)
-                } else if !state.canSend || state.running {
+                } else if !state.running && !state.canSend {
                     RoundAction(name:"mic",label:"语音输入",size:21) {
                         focus.wrappedValue = false
                         let original = state.draft
@@ -101,6 +131,7 @@ struct Composer: View {
         .animation(reduce ? nil : .snappy(duration:0.26),value:expanded)
         .animation(reduce ? nil : .snappy(duration:0.21),value:state.running)
         .animation(reduce ? nil : .snappy(duration:0.18),value:state.canSend)
+        .animation(reduce ? nil : .snappy(duration:0.20),value:state.webEnabled)
         .photosPicker(isPresented:$photos,selection:$image,matching:.images)
         .onChange(of:image) { _, value in
             guard let value else { return }

@@ -38,8 +38,11 @@ struct Welcome: View {
     private var greeting: some View {
         let hour = Calendar.current.component(.hour,from:Date())
         let day = hour < 6 ? "夜深了 🌙" : hour < 12 ? "早上好！☕️" : hour < 18 ? "下午好！" : "晚上好！"
+        let preferences = state.library.preferences
+        let name = state.canUsePreferences && preferences.enabled ? preferences.name.trimmed : ""
+        let hello = name.isEmpty ? day : "\(name)，\(day)"
         return VStack(spacing:6) {
-            Text(state.temporary ? "临时聊天" : state.chat.deer ? "小鹿在这里" : day)
+            Text(state.temporary ? "临时聊天" : state.chat.deer ? "小鹿在这里" : hello).lineLimit(2)
             Text(state.temporary ? "不会出现在本机历史中" : state.chat.deer ? "今天想聊点什么？" : "今天有什么安排？")
                 .foregroundStyle(.secondary)
         }
