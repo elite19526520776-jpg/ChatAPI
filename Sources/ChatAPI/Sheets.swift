@@ -10,7 +10,7 @@ struct Sheets: View {
                 case .models: ModelsList()
                 case .settings: Preferences()
                 case .deer: DeerSettings()
-                case .more: MoreScreen()
+                case .projects: Projects(adding:false)
                 case .project: Projects(adding:true)
                 case .folder: FolderContents(folder:state.folder)
                 case .files: Uploaded()
@@ -30,26 +30,47 @@ struct Sheets: View {
 }
 
 struct MoreScreen: View {
-    @EnvironmentObject var state: ChatState
+    @EnvironmentObject private var state: ChatState
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.dynamicTypeSize) private var size
+
     var body: some View {
-        List {
-            Section {
-                NavigationLink { ModelsList() } label: {
-                    HStack {
-                        Label("模型管理",systemImage:"cpu")
-                        Spacer()
-                        Text(state.model?.label ?? "未配置").foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Button { state.start(privateMode:true) } label: { Label("新建临时聊天",systemImage:"eyeglasses") }
-                    .foregroundStyle(.primary)
-                NavigationLink { Projects(adding:false) } label: { Label("项目",systemImage:"folder") }
-                NavigationLink { Archive() } label: { Label("已归档",systemImage:"archivebox") }
+        let tracks = Array(repeating:GridItem(.flexible(),spacing:17),count:size.isAccessibilitySize ? 1 : 2)
+        ScrollView {
+            LazyVGrid(columns:tracks,spacing:18) {
+                tile("模型管理","cpu.fill",.blue) { state.show(.models) }
+                tile("项目","folder.fill",.cyan) { state.show(.projects) }
+                tile("临时聊天","eyeglasses",.indigo) { state.start(privateMode:true) }
+                tile("已归档","archivebox.fill",.orange) { state.show(.archive) }
+                tile("语音对话","waveform.circle.fill",.teal) { state.more = false; state.show(.voice) }
+                tile("小鹿人设","person.crop.circle.fill",.purple) { state.show(.deer) }
+                tile("聊天附件","paperclip",.green) { state.show(.files) }
+                tile("设置","slider.horizontal.3",.pink) { state.show(.settings) }
             }
-            Section {
-                NavigationLink { Preferences() } label: { Label("设置",systemImage:"gearshape") }
+            .padding(.horizontal,20).padding(.vertical,22)
+        }.scrollClipDisabled()
+    }
+
+    private func tile(_ title: String,_ symbol: String,_ tint: Color,action: @escaping () -> Void) -> some View {
+        let reduceMotion = reduce
+        return Button(action:action) {
+            VStack(alignment:.leading,spacing:20) {
+                Text(title).font(.headline)
+                Spacer(minLength:5)
+                Image(systemName:symbol)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(tint.gradient)
+                    .font(.system(size:26,weight:.semibold))
+                    .accessibilityHidden(true)
             }
-        }.navigationTitle("更多")
+            .frame(maxWidth:.infinity,minHeight:82,alignment:.leading)
+            .padding(19).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).frost(24,interactive:true)
+        .scrollTransition(.interactive,axis:.vertical) { content,phase in
+            content.opacity(reduceMotion || phase.isIdentity ? 1 : 0.78)
+                .scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.965)
+        }
     }
 }
 
@@ -73,7 +94,7 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("鹿语",value:"1.0")
+                LabeledContent("ChatAPI",value:"1.1.0")
                 Text("独立的第三方模型客户端。仅使用你自己填写的服务地址和 API Key。").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("设置")
@@ -252,9 +273,13 @@ struct VoiceRoom: View {
             Image(systemName:"waveform").font(.system(size:60,weight:.medium))
                 .symbolEffect(.variableColor.iterative,isActive:speech.speaking || speech.recording)
                 .foregroundStyle(.blue).frame(height:90)
-            Text(speech.recording ? "正在听…" : speech.speaking ? "正在朗读" : state.running ? "正在思考…" : "语音对话")
-                .font(.title2.weight(.medium))
-            if let last = state.chat.turns.last, !last.user {
+            if state.running {
+                VoicePlayback(playback:state.playback)
+            } else {
+                Text(speech.recording ? "正在听…" : speech.speaking ? "正在朗读" : "语音对话")
+                    .font(.title2.weight(.medium))
+            }
+            if !state.running, let last = state.chat.turns.last, !last.user {
                 ScrollView { Text(last.note ?? last.text).frame(maxWidth:.infinity,alignment:.leading).lineSpacing(5) }
                     .frame(maxHeight:180)
             }

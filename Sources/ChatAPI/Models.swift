@@ -48,6 +48,8 @@ struct Profile: Identifiable, Codable, Equatable {
     var style = APIStyle.chat
     var effort = Effort.standard
     var stream = true
+    var webSearch: Bool?
+    var reasoningSummary: Bool?
     var prompt = ""
     var useTemperature = false
     var temperature = 0.7
@@ -93,6 +95,13 @@ struct PayloadFile: Codable, Identifiable, Equatable {
     var jpeg: Data?
 }
 
+struct Citation: Identifiable, Codable, Equatable {
+    let url: URL
+    let title: String
+    var id: URL { url }
+    var host: String { url.host ?? "" }
+}
+
 struct Turn: Identifiable, Codable, Equatable {
     var id = UUID()
     var user: Bool
@@ -101,6 +110,10 @@ struct Turn: Identifiable, Codable, Equatable {
     var feedback = 0
     var note: String?
     var model: String?
+    // Optional for archives created by version 1.0. Never included in sentText.
+    var thought: String?
+    var thinkingSeconds: Int?
+    var sources: [Citation]?
     var sentText: String {
         ([text] + files.compactMap { item in
             item.text.map { "\n[附件 \(item.name)]\n\($0)\n[附件结束]" }

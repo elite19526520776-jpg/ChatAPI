@@ -25,30 +25,30 @@ enum Client {
     }
 
     static func answer(_ config: Profile, key: String, turns: [Turn], persona: String,
-                       update: @escaping @MainActor (String) -> Void) async throws -> String {
+                       update: @escaping @MainActor (Wire.Part) -> Void) async throws -> String {
         let request = try Wire.request(config,key:key,turns:turns,persona:persona)
         let (stream,response) = try await session.bytes(for: request)
         defer { stream.task.cancel() }
         try Wire.validate(response)
         var reader = EventReader()
         var output = ""
-        var last = Date.distantPast
+        func publish(_ part: Wire.Part) async {
+            if !part.piece.isEmpty || !part.thought.isEmpty || part.searching != nil || !part.sources.isEmpty {
+                await update(part)
+            }
+        }
         for try await line in stream.lines {
             try Task.checkCancellation()
             let more = try reader.read(line)
-            if !more.isEmpty {
-                output += more
-                if Date().timeIntervalSince(last) > 0.055 {
-                    await update(output)
-                    last = Date()
-                }
-            }
+            output += more
+            await publish(reader.packet(more))
             if reader.done { break }
         }
-        output += try reader.finish()
+        let tail = try reader.finish()
+        output += tail
+        await publish(reader.packet(tail))
         try Task.checkCancellation()
         if reader.cutShort {
-            await update(output)
             throw AppError("连接提前结束，可重新生成。")
         }
         guard !output.trimmed.isEmpty else { throw AppError("没有收到文字，请检查接口协议，或关闭流式输出再试。") }

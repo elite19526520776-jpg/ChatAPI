@@ -2,7 +2,7 @@ import SwiftUI
 import LocalAuthentication
 
 enum Panel: String, Identifiable {
-    case models, settings, deer, more, project, files, find, search, archive, voice, folder
+    case models, settings, deer, projects, project, files, find, search, archive, voice, folder
     var id: String { rawValue }
 }
 
@@ -13,6 +13,7 @@ final class ChatState: ObservableObject {
     @Published var draft = ""
     @Published var files: [PayloadFile] = []
     @Published var panel: Panel?
+    @Published var more = false
     @Published var sidebar = false
     @Published var menu = false
     @Published var temporary = false
@@ -29,6 +30,16 @@ final class ChatState: ObservableObject {
     @Published var toast = ""
     @Published var authenticating = false
     let speech = SpeechBox()
+    let playback = StreamPlayback()
+    private(set) var lastSent: UUID?
+    var composerFrame = CGRect.zero
+    private var sendOrigin = CGRect.zero
+
+    func takeSendOrigin(for id: UUID) -> CGRect? {
+        guard running, lastSent == id, !sendOrigin.isEmpty else { return nil }
+        defer { sendOrigin = .zero }
+        return sendOrigin
+    }
     private var job: Task<Void,Never>?
     private var jobID: UUID?
     private var toastJob: Task<Void,Never>?
@@ -116,6 +127,8 @@ final class ChatState: ObservableObject {
             self.draft = ""
             self.files = []
             self.temporary = privateMode
+            self.more = false
+            self.lastSent = nil
             self.chat = item
             if let id = item.modelID, self.library.models.contains(where:{ $0.id == id }) {
                 self.library.selected = id
@@ -149,7 +162,7 @@ final class ChatState: ObservableObject {
     }
 
     func open(_ item: ThreadItem) {
-        if item.id == chat.id { sidebar = false; panel = nil; return }
+        if item.id == chat.id { more = false; sidebar = false; panel = nil; return }
         if item.locked {
             authorize { [weak self] in
                 guard let self, let current = self.library.history.first(where:{ $0.id == item.id }) else { return }
@@ -172,12 +185,14 @@ final class ChatState: ObservableObject {
     func reset() {
         stop()
         speech.stopAll()
-        menu = false; sidebar = false; panel = nil
+        more = false; menu = false; sidebar = false; panel = nil
         queuedChange = nil; confirmReplace = false
         draft = ""; files = []; temporary = false; chat = ThreadItem()
         confirmDelete = false; askTitle = false; confirmRoute = false
         newTitle = ""
         folder = ""
+        lastSent = nil
+        playback.clear()
         destination = nil
     }
 
@@ -206,10 +221,12 @@ final class ChatState: ObservableObject {
         job?.cancel()
         job = nil
         if running, let index = chat.turns.indices.last, !chat.turns[index].user {
+            chat.turns[index] = playback.finish(chat.turns[index])
             chat.turns[index].note = "已停止生成"
             record()
         }
         running = false
+        playback.clear()
     }
 
     func send(again: Bool = false, approved: Bool = false) {
@@ -226,6 +243,7 @@ final class ChatState: ObservableObject {
         do { key = try KeyStore.apiKey(config.id) }
         catch { problem = error.localizedDescription; return }
         if again {
+            lastSent = nil
             if chat.turns.last?.user == false { chat.turns.removeLast() }
             guard chat.turns.last?.user == true else { return }
         } else {
@@ -234,6 +252,8 @@ final class ChatState: ObservableObject {
                 chat.title = String(line.prefix(24))
             }
             chat.turns.append(Turn(user:true,text:draft.trimmed,files:files))
+            lastSent = chat.turns.last?.id
+            sendOrigin = panel == .voice ? .zero : composerFrame
             files = []; draft = ""
         }
         let context = chat.turns
@@ -243,25 +263,31 @@ final class ChatState: ObservableObject {
         record()
         let tag = UUID()
         jobID = tag
+        playback.begin(smooth:config.stream)
         running = true
         let persona = chat.deer ? library.persona : ""
         let index = chat.turns.count
         chat.turns.append(Turn(user:false,text:"",model:config.label))
         job = Task { [weak self] in
             do {
-                let response = try await Client.answer(config,key:key,turns:context,persona:persona) { [weak self] text in
+                let response = try await Client.answer(config,key:key,turns:context,persona:persona) { [weak self] packet in
                     guard let self, self.jobID == tag else { return }
-                    self.chat.turns[index].text = text
+                    self.playback.receive(packet)
                 }
                 guard let self, self.jobID == tag else { return }
+                try await self.playback.settle()
+                guard self.jobID == tag else { return }
+                self.chat.turns[index] = self.playback.finish(self.chat.turns[index])
                 self.chat.turns[index].text = response
                 if self.panel == .voice { self.speech.read(response) }
             } catch {
                 guard let self, self.jobID == tag else { return }
+                self.chat.turns[index] = self.playback.finish(self.chat.turns[index])
                 self.chat.turns[index].note = error.localizedDescription
             }
             guard let self, self.jobID == tag else { return }
             self.running = false
+            self.playback.clear()
             self.jobID = nil
             self.job = nil
             self.record()

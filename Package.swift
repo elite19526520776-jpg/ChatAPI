@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "Lumo",
+    name: "ChatAPI",
     platforms: [.iOS(.v17)],
-    products: [.library(name: "Lumo", targets: ["Lumo"])],
-    targets: [.target(name: "Lumo")],
+    products: [.library(name: "ChatAPI", targets: ["ChatAPI"])],
+    targets: [.target(name: "ChatAPI")],
     swiftLanguageModes: [.v5]
 )

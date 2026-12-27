@@ -6,6 +6,7 @@ struct Composer: View {
     @EnvironmentObject var state: ChatState
     var focus: FocusState<Bool>.Binding
     @ObservedObject var speech: SpeechBox
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var document = false
     @State private var photos = false
     @State private var image: PhotosPickerItem?
@@ -27,6 +28,9 @@ struct Composer: View {
             // Keep the same native input mounted as the keyboard appears.
             TextField(state.message,text:$state.draft,axis:.vertical)
                 .focused(focus).lineLimit(1...6).font(.system(size:17))
+                .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { frame in
+                    if expanded && !frame.isEmpty { state.composerFrame = frame }
+                }
                 .padding(.horizontal,16).padding(.top,16).padding(.bottom,10)
                 .disabled(speech.recording)
                 .frame(height:expanded ? nil : 0).clipped()
@@ -57,31 +61,46 @@ struct Composer: View {
                         focus.wrappedValue = true
                     } label: {
                         Text(state.message).foregroundStyle(.secondary.opacity(0.8))
-                            .font(.system(size:17)).frame(maxWidth:.infinity,minHeight:45)
+                            .font(.system(size:17)).frame(maxWidth:.infinity,minHeight:45,alignment:state.running ? .leading : .center)
+                            .padding(.leading,state.running ? 4 : 0)
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("输入消息")
                 }
-                if state.running {
-                    RoundAction(name:"stop.circle.fill",label:"停止生成",size:30) { state.stop() }
-                } else if speech.recording {
-                    RoundAction(name:"stop.circle.fill",label:"结束听写",size:29) { speech.stopRecording() }.foregroundStyle(.red)
-                } else if state.canSend {
-                    RoundAction(name:"arrow.up.circle.fill",label:"发送",size:31) {
-                        focus.wrappedValue = false
-                        state.send()
-                    }.disabled(importing)
-                } else {
+                if speech.recording {
+                    RoundAction(name:"stop.circle.fill",label:"结束听写",size:29) { speech.stopRecording() }
+                        .foregroundStyle(.red)
+                } else if !state.canSend || state.running {
                     RoundAction(name:"mic",label:"语音输入",size:21) {
                         focus.wrappedValue = false
-                        speech.toggle { state.draft = $0 }
+                        let original = state.draft
+                        speech.toggle { state.draft = original + $0 }
                     }
+                }
+                if state.running || (state.canSend && !speech.recording) {
+                    Button {
+                        if state.running { state.stop() }
+                        else { focus.wrappedValue = false; state.send() }
+                    } label: {
+                        Image(systemName:state.running ? "stop.fill" : "arrow.up")
+                            .font(.system(size:state.running ? 13 : 18,weight:.bold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .foregroundStyle(.white).frame(width:32,height:32)
+                            .background(LinearGradient(colors:[Color(red:0.05,green:0.75,blue:1),.blue],
+                                                       startPoint:.topLeading,endPoint:.bottomTrailing),in:Circle())
+                            .frame(width:45,height:45).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain).disabled(importing && !state.running)
+                    .accessibilityLabel(state.running ? "停止生成" : "发送")
+                    .transition(reduce ? .opacity : .scale(scale:0.65).combined(with:.opacity))
                 }
             }.padding(.horizontal,1).padding(.bottom,expanded ? 1 : 0)
         }
         .frost(expanded ? 23 : 25)
         .padding(.horizontal,expanded ? 12 : 20)
         .padding(.bottom,focus.wrappedValue ? 11 : 0)
-        .animation(.easeInOut(duration:0.17),value:expanded)
+        .animation(reduce ? nil : .snappy(duration:0.26),value:expanded)
+        .animation(reduce ? nil : .snappy(duration:0.21),value:state.running)
+        .animation(reduce ? nil : .snappy(duration:0.18),value:state.canSend)
         .photosPicker(isPresented:$photos,selection:$image,matching:.images)
         .onChange(of:image) { _, value in
             guard let value else { return }

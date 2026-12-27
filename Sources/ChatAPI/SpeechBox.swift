@@ -28,7 +28,7 @@ final class SpeechBox: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         Task {
             let permitted = await AVAudioApplication.requestRecordPermission()
             guard sessionID == token else { return }
-            guard permitted else { report("请在系统设置中允许鹿语访问麦克风。"); return }
+            guard permitted else { report("请在系统设置中允许ChatAPI访问麦克风。"); return }
             let speechAllowed = await withCheckedContinuation { continuation in
                 SFSpeechRecognizer.requestAuthorization { status in continuation.resume(returning:status == .authorized) }
             }

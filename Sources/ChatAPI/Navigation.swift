@@ -9,14 +9,14 @@ struct SidePanel: View {
 
     var body: some View {
         ZStack(alignment:.bottom) {
-            Rectangle().fill(.ultraThickMaterial).ignoresSafeArea()
-                .overlay(LinearGradient(colors:[Color.primary.opacity(0.05),.clear,Color.paper.opacity(0.84)],startPoint:.leading,endPoint:.trailing).ignoresSafeArea())
+            Rectangle().fill(.thinMaterial).ignoresSafeArea()
+                .overlay(LinearGradient(colors:[Color.paper.opacity(0.38),Color.paper.opacity(0.11)],startPoint:.leading,endPoint:.trailing).ignoresSafeArea())
                 .onTapGesture { state.sidebar = false }
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
-                    SideLink(icon:"house",title:"首页") { state.sidebar = false }
+                    SideLink(icon:"house",title:"首页") { state.more = false; state.sidebar = false }
                     SideLink(icon:nil,title:"小鹿") { state.show(.deer) }
-                    SideLink(icon:"circle.grid.2x2",title:"更多") { state.show(.more) }
+                    SideLink(icon:"circle.grid.2x2",title:"更多") { state.sidebar = false; state.more = true }
                     if !pins.isEmpty || !state.library.projects.isEmpty {
                         Text("置顶").font(.system(size:16,weight:.semibold)).padding(.top,34).padding(.bottom,14)
                         let projects = state.library.projects
@@ -116,11 +116,9 @@ struct ChatMenu: View {
                     ScrollView { contents }.scrollIndicators(.hidden)
                 }
                 .frame(width:min(bounds.size.width-32,251))
-                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:35,style:.continuous))
-                .background(Color.paper.opacity(0.62),in:RoundedRectangle(cornerRadius:35,style:.continuous))
                 .clipShape(RoundedRectangle(cornerRadius:35,style:.continuous))
-                .overlay(RoundedRectangle(cornerRadius:35,style:.continuous).stroke(.primary.opacity(0.2),lineWidth:0.5))
-                .shadow(color:.black.opacity(0.12),radius:20,y:8)
+                .background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:35,style:.continuous))
+                .frost(35)
                 .padding(.trailing,27).padding(.top,3).padding(.bottom,12)
             }
         }

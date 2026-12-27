@@ -104,6 +104,8 @@ struct ModelEditor: View {
                             profile.style = row.3
                             profile.alias = ""
                             profile.effort = .standard
+                            profile.webSearch = nil
+                            profile.reasoningSummary = nil
                             secret = ""
                             notice = ""
                             ids = []
@@ -139,6 +141,12 @@ struct ModelEditor: View {
                 }
                 TextField("显示名称（可选）",text:$profile.alias).focused($focus)
                 Toggle("流式输出",isOn:$profile.stream)
+                if profile.style == .responses {
+                    Toggle("请求思考摘要",isOn:Binding(get:{ profile.reasoningSummary == true },set:{ profile.reasoningSummary = $0 }))
+                    Toggle("允许模型联网搜索",isOn:Binding(get:{ profile.webSearch == true },set:{ profile.webSearch = $0 }))
+                    Text("仅适用于支持这些选项的 Responses 服务。搜索可能另行计费。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if profile.style != .messages {
                     Picker("推理强度",selection:$profile.effort) {
                         ForEach(Effort.allCases) { Text($0.title).tag($0) }
@@ -240,6 +248,7 @@ struct ModelEditor: View {
                 if test {
                     var config = snapshot
                     config.prompt = ""
+                    config.webSearch = false
                     _ = try await Client.answer(config,key:key,turns:[Turn(user:true,text:"只回复 OK")],persona:"") { _ in }
                     guard !Task.isCancelled, profile == snapshot, key == secret else { return }
                     success = true; notice = "模型已返回文字，连接成功。"
