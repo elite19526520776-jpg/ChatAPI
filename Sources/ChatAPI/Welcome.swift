@@ -39,7 +39,7 @@ struct Welcome: View {
         let day = hour < 6 ? "夜深了" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : "晚上好"
         let preferences = state.library.preferences
         let name = state.canUsePreferences && preferences.enabled ? preferences.name.trimmed : ""
-        let hello = day + "，" + (name.isEmpty ? "ELITE" : name)
+        let hello = name.isEmpty ? day : day + "，" + name
         return VStack(spacing:6) {
             Text(state.temporary ? "临时聊天" : hello).lineLimit(2)
             Text(state.temporary ? "不会出现在本机历史中" : "今天想探索什么？")

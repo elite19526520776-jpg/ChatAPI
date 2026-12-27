@@ -10,6 +10,7 @@ struct Composer: View {
     let showEffort: () -> Void
     let showModels: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var cameraOpen = false
     @State private var cameraThread: UUID?
     @State private var captured: Result<UIImage,AppError>?
@@ -21,17 +22,24 @@ struct Composer: View {
     @GestureState private var swipe = InputSwipe.pending
     private var expanded: Bool { focus.wrappedValue || state.writingMemory || state.canSend || speech.recording || importing }
 
+    // Narrow widths get a second controls row so model and skill names never
+    // compete with the send button. The editable field keeps its identity.
+    @State private var availableWidth: CGFloat = 360
+    private var stacked: Bool {
+        state.inAgent && !state.writingMemory && (availableWidth < 342 || typeSize.isAccessibilitySize)
+    }
+
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
             if !state.files.isEmpty || importing {
                 ScrollView(.horizontal,showsIndicators:false) {
-                    HStack {
+                    HStack(spacing:8) {
                         ForEach(state.files) { file in
                             FileBadge(item:file) { state.files.removeAll { $0.id == file.id } }
                         }
                         if importing { ProgressView().padding() }
                     }.padding(.horizontal,12)
-                }.padding(.top,10)
+                }.padding(.top,12)
             }
             if state.writingMemory {
                 Button { state.writingMemory = false } label: {
@@ -44,14 +52,26 @@ struct Composer: View {
             }
             // Keep the same native input mounted as the keyboard appears.
             TextField(state.message,text:$state.draft,axis:.vertical)
-                .focused(focus).lineLimit(1...6).font(.system(size:17))
+                .focused(focus).lineLimit(1...6)
+                .textFieldStyle(.plain).font(.body).tint(.blue)
+                .accessibilityLabel(state.message)
                 .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { frame in
                     if expanded && !frame.isEmpty { state.composerFrame = frame }
                 }
-                .padding(.horizontal,16).padding(.top,16).padding(.bottom,10)
+                .padding(.horizontal,17)
+                .padding(.top,state.files.isEmpty && !state.writingMemory && !importing ? 15 : 10)
+                .padding(.bottom,7)
                 .disabled(speech.recording)
                 .frame(height:expanded ? nil : 0).clipped()
                 .opacity(expanded ? 1 : 0).accessibilityHidden(!expanded)
+            if stacked, let mode = state.chat.agent {
+                HStack(spacing:6) {
+                    if expanded { modelControl }
+                    Spacer(minLength:0)
+                    SkillChoice(mode:mode).layoutPriority(1)
+                }
+                .padding(.horizontal,12)
+            }
             HStack(spacing:0) {
                 Menu {
                     if !state.writingMemory {
@@ -91,15 +111,14 @@ struct Composer: View {
                         }
                     }
                 } label: {
-                    Image(systemName:"plus").font(.system(size:21,weight:.medium))
-                        .frame(width:45,height:45).contentShape(Rectangle())
-                }.foregroundStyle(.primary).accessibilityLabel("拍照、添加附件、联网搜索和管理模型")
+                    ComposerGlyph(kind:.add)
+                }.buttonStyle(.plain).foregroundStyle(.primary).accessibilityLabel("拍照、添加附件、联网搜索和管理模型")
                 if expanded {
                     if state.writingMemory {
                         Text("\(state.draft.trimmed.count) / 300").font(.caption.monospacedDigit())
                             .foregroundStyle(state.draft.trimmed.count > 300 ? Color.red : Color.secondary)
                     } else {
-                        modelControl.lineLimit(1).layoutPriority(-1)
+                        if !stacked { modelControl.lineLimit(1).layoutPriority(-1) }
                     }
                     Spacer(minLength:0)
                 } else {
@@ -109,53 +128,53 @@ struct Composer: View {
                             Text("发消息").fixedSize(horizontal:true,vertical:false)
                             Text("消息").minimumScaleFactor(0.8)
                         }
-                        .lineLimit(1).foregroundStyle(.secondary.opacity(0.8))
-                        .font(.system(size:17))
-                        .frame(maxWidth:.infinity,minHeight:45,alignment:state.inAgent || state.running ? .leading : .center)
-                        .padding(.leading,state.inAgent || state.running ? 4 : 0)
+                        .lineLimit(1).foregroundStyle(.secondary)
+                        .font(.body)
+                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+                        .padding(.leading,7)
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("输入消息")
                         .accessibilityHint("轻点或向上滑动打开键盘")
                 }
-                if let mode = state.chat.agent,!state.writingMemory {
-                    SkillChoice(mode:mode).frame(maxWidth:129).fixedSize(horizontal:true,vertical:false)
+                if let mode = state.chat.agent,!state.writingMemory,!stacked {
+                    SkillChoice(mode:mode).frame(maxWidth:122).fixedSize(horizontal:true,vertical:false)
                         .padding(.leading,3).layoutPriority(1)
                 }
                 if speech.recording {
-                    RoundAction(name:"stop.circle.fill",label:"结束听写",size:29) { speech.stopRecording() }
-                        .foregroundStyle(.red)
+                    Button { speech.stopRecording() } label: { ComposerGlyph(kind:.recording) }
+                        .buttonStyle(ComposerPress()).accessibilityLabel("结束听写")
                 } else if !state.running && !state.canSend {
-                    RoundAction(name:"mic",label:"语音输入",size:21) {
+                    Button {
                         focus.wrappedValue = false
                         let original = state.draft
                         speech.toggle { state.draft = original + $0 }
-                    }
+                    } label: { ComposerGlyph(kind:.voice) }
+                    .buttonStyle(ComposerPress()).accessibilityLabel("语音输入")
                 }
                 if state.running || (state.canSend && !speech.recording) {
                     Button {
                         if state.running { state.stop() }
                         else { focus.wrappedValue = false; state.send() }
                     } label: {
-                        Image(systemName:state.running ? "stop.fill" : (state.writingMemory ? "checkmark" : "arrow.up"))
-                            .font(.system(size:state.running ? 13 : 18,weight:.bold))
-                            .contentTransition(.symbolEffect(.replace))
-                            .foregroundStyle(.white).frame(width:32,height:32)
-                            .background(LinearGradient(colors:[Color(red:0.05,green:0.75,blue:1),.blue],
-                                                       startPoint:.topLeading,endPoint:.bottomTrailing),in:Circle())
-                            .frame(width:45,height:45).contentShape(Circle())
+                        ComposerGlyph(kind:state.running ? .stop : (state.writingMemory ? .save : .send))
                     }
-                    .buttonStyle(.plain).disabled(importing && !state.running)
+                    .buttonStyle(ComposerPress()).disabled(importing && !state.running)
                     .accessibilityLabel(state.running ? "停止生成" : (state.writingMemory ? "保存到记忆" : "发送"))
                     .transition(reduce ? .opacity : .scale(scale:0.65).combined(with:.opacity))
                 }
-            }.padding(.horizontal,1).padding(.bottom,expanded ? 1 : 0)
+            }
+            .padding(.horizontal,5)
+            .padding(.top,expanded || stacked ? 0 : 5)
+            .padding(.bottom,5)
         }
-        .contentShape(RoundedRectangle(cornerRadius:23,style:.continuous))
+        .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { width in
+            if width > 0 { availableWidth = width }
+        }
+        .contentShape(RoundedRectangle(cornerRadius:27,style:.continuous))
         .simultaneousGesture(keyboardGesture)
         .onChange(of:swipe) { _,step in setKeyboard(step) }
-        .frost(expanded ? 23 : 25)
-        .padding(.horizontal,expanded ? 12 : 20)
-        .padding(.bottom,focus.wrappedValue ? 11 : 0)
+        .modifier(ComposerSurface(expanded:expanded,focused:focus.wrappedValue))
+        .padding(.bottom,focus.wrappedValue ? 8 : 0)
         .animation(reduce ? nil : .snappy(duration:0.26),value:expanded)
         .animation(reduce ? nil : .snappy(duration:0.21),value:state.running)
         .animation(reduce ? nil : .snappy(duration:0.18),value:state.canSend)
@@ -346,24 +365,38 @@ struct Composer: View {
         if let model = state.model {
             let effort = state.effort(for:model)
             Button(action:showEffort) {
-                HStack(spacing:4) {
-                    Text(model.selectorShortName).font(.system(size:15,weight:.medium))
-                        .truncationMode(.middle).minimumScaleFactor(0.84)
-                    Text(effort.title).font(.system(size:14)).foregroundStyle(.secondary)
-                        .minimumScaleFactor(0.78).layoutPriority(1)
+                HStack(spacing:5) {
+                    Text(model.selectorShortName)
+                        .font(.system(size:14,weight:.semibold))
+                        .truncationMode(.middle).minimumScaleFactor(0.82)
+                    Text(effort.title)
+                        .font(.system(size:12,weight:.medium)).foregroundStyle(.secondary)
+                        .minimumScaleFactor(0.82).layoutPriority(1)
+                    Image(systemName:"chevron.down").font(.system(size:9,weight:.bold))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .lineLimit(1)
-                .padding(.leading,7).padding(.trailing,4)
-                .frame(minWidth:44,minHeight:45,alignment:.leading).contentShape(Rectangle())
+                .padding(.horizontal,10).frame(height:32)
+                .background(.primary.opacity(0.055),in:Capsule())
+                .frame(minWidth:44,minHeight:44,alignment:.leading)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(.primary)
+            .buttonStyle(ComposerPress()).foregroundStyle(.primary)
             .disabled(state.running || speech.recording || importing)
             .accessibilityLabel("模型和思考强度")
             .accessibilityValue(model.selectorName + "，" + effort.title)
             .accessibilityHint("轻点调整思考强度，再点模型名称切换模型")
             .accessibilityAction(named:"选择模型",showModels)
         } else {
-            Button("配置模型") { state.show(.models) }.font(.system(size:15,weight:.medium)).padding(.leading,10)
+            Button { state.show(.models) } label: {
+                Text("配置模型").font(.system(size:14,weight:.medium))
+                    .lineLimit(1).minimumScaleFactor(0.84)
+                    .padding(.horizontal,10).frame(height:32)
+                    .background(.primary.opacity(0.055),in:Capsule())
+                    .frame(minHeight:44).contentShape(Rectangle())
+            }
+            .buttonStyle(ComposerPress())
+            .disabled(state.running || speech.recording || importing)
         }
     }
 

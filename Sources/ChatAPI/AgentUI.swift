@@ -47,11 +47,11 @@ struct SkillChoice: View {
             }
             .foregroundStyle(Color.indigo)
             .padding(.horizontal,9)
-            .frame(height:31)
+            .frame(height:32)
             .background(Color.indigo.opacity(0.095),in:Capsule())
-            .frame(height:45).contentShape(Rectangle())
+            .frame(height:44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ComposerPress())
         .accessibilityLabel("选择技能")
         .accessibilityValue(mode.pinned.isEmpty ? "自动选择" : mode.pinned.map(\.title).joined(separator:"、"))
         .accessibilityHint("打开技能库，选择自动或手动技能和思考深度")
