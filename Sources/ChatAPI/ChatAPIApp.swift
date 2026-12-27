@@ -251,7 +251,7 @@ struct RootScreen: View {
             }
         }
         .sheet(isPresented:$pickingModel,onDismiss:restoreKeyboard) {
-            ModelSelectionSheet(models:state.library.models,selected:state.library.selected) { profile in
+            ModelSelectionSheet(state:state) { profile in
                 if !state.running { state.choose(profile) }
                 pickingModel = false
             }
@@ -292,10 +292,7 @@ struct RootScreen: View {
                 RoundAction(name:"gearshape",label:"设置") { state.show(.settings) }
                     .frost(interactive:true)
             } else if !suggestions {
-                if state.hasChat && state.canUsePreferences {
-                    conversationTitle
-                    Spacer()
-                } else if state.temporary || state.chat.locked {
+                if state.temporary || state.chat.locked {
                     Text(state.temporary ? "临时聊天" : "已锁定")
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                         .lineLimit(1).padding(.horizontal,13).frame(minHeight:32).frost(17)
@@ -319,31 +316,6 @@ struct RootScreen: View {
         }
         .padding(.horizontal,16).padding(.top,3).padding(.bottom,8)
         .animation(reduce ? nil : .snappy(duration:0.19),value:canJump)
-    }
-
-    private var conversationTitle: some View {
-        Button {
-            focused = false
-            state.newTitle = state.chat.title
-            state.askTitle = true
-        } label: {
-            HStack(spacing:5) {
-                if state.titleJobs[state.chat.id] != nil {
-                    Image(systemName:"sparkles").font(.caption).foregroundStyle(.blue)
-                        .symbolEffect(.pulse,isActive:!reduce)
-                }
-                Text(state.chat.title).font(.subheadline.weight(.medium))
-                    .lineLimit(1).truncationMode(.tail)
-                    .contentTransition(.opacity)
-            }
-            .padding(.horizontal,13).frame(minHeight:33)
-            .frost(17,interactive:true).frame(minHeight:44).contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("对话标题，" + state.chat.title)
-        .accessibilityHint("轻点重命名")
-        .animation(motion,value:state.chat.title)
-        .padding(.horizontal,5)
     }
 
     private var searchBar: some View {

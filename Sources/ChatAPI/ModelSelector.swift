@@ -246,18 +246,23 @@ private struct EffortRing: View, Animatable {
 
 // Selection stays local until Done. Dismissing the system sheet discards it.
 struct ModelSelectionSheet: View {
-    let models: [Profile]
+    @ObservedObject private var state: ChatState
     let apply: (Profile?) -> Void
-    private let details: [UUID:String]
+    private var models: [Profile] { state.library.models }
+    @State private var renaming: Profile?
     @State private var pending: UUID?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(models: [Profile],selected: UUID?,apply: @escaping (Profile?) -> Void) {
-        self.models = models
+    init(state: ChatState,apply: @escaping (Profile?) -> Void) {
+        self.state = state
         self.apply = apply
-        _pending = State(initialValue:models.first(where:{ $0.id == selected })?.id)
+        let selected = state.library.selected
+        _pending = State(initialValue:state.library.models.first(where:{ $0.id == selected })?.id)
+    }
+
+    private var duplicateDetails: [UUID:String] {
         let groups = Dictionary(grouping:models,by:\.selectorName)
         var captions = [UUID:String]()
         for (index,profile) in models.enumerated() {
@@ -266,11 +271,12 @@ struct ModelSelectionSheet: View {
                 captions[profile.id] = "\(index + 1) · \(profile.model) · \(profile.style.rawValue)"
             }
         }
-        details = captions
+        return captions
     }
 
     var body: some View {
-        VStack(spacing:0) {
+        let details = duplicateDetails
+        return VStack(spacing:0) {
             Text("选择模型").font(.headline).accessibilityAddTraits(.isHeader)
                 .frame(maxWidth:.infinity,minHeight:44).padding(.top,14).padding(.bottom,7)
             ScrollViewReader { reader in
@@ -279,7 +285,15 @@ struct ModelSelectionSheet: View {
                         row(nil,title:"默认")
                             .accessibilityHint("使用第一个配置的模型，" + (models.first?.selectorName ?? ""))
                         ForEach(models) { model in
-                            row(model,title:model.selectorName).id(model.id)
+                            row(model,title:model.selectorName,detail:details[model.id])
+                                .contextMenu {
+                                    Button { renaming = model } label: {
+                                        Label("自定义名称",systemImage:"pencil")
+                                    }
+                                }
+                                .accessibilityHint("长按可以自定义名称")
+                                .accessibilityAction(named:"自定义名称") { renaming = model }
+                                .id(model.id)
                         }
                     }
                 }
@@ -304,16 +318,19 @@ struct ModelSelectionSheet: View {
         .presentationCornerRadius(38)
         .presentationDragIndicator(.visible)
         .sensoryFeedback(.selection,trigger:pending)
+        .sheet(item:$renaming) { profile in
+            ModelNameSheet(profile:profile,state:state)
+        }
     }
 
-    private func row(_ profile: Profile?,title: String) -> some View {
+    private func row(_ profile: Profile?,title: String,detail: String? = nil) -> some View {
         let selected = pending == profile?.id
         return Button { pending = profile?.id } label: {
             HStack(spacing:12) {
                 VStack(alignment:.leading,spacing:3) {
                     Text(title).font(.body).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .truncationMode(.middle)
-                    if let profile, let detail = details[profile.id] {
+                    if let detail {
                         Text(detail)
                             .font(.caption).foregroundStyle(.secondary)
                     }

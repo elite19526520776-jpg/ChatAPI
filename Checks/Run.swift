@@ -82,6 +82,21 @@ import FoundationNetworking
             var named = astra
             named.alias = "我的模型"
             check(named.selectorName == named.alias && named.selectorShortName == named.alias,"keep custom alias")
+            var names = Library(models:[astra,config],selected:config.id)
+            try names.renameModel(id:astra.id,to:"  写作助手 🌙  ")
+            let savedNames = try JSONDecoder().decode(Library.self,from:JSONEncoder().encode(names))
+            let renamed = savedNames.models[0]
+            check(renamed.selectorShortName == "写作助手 🌙" && renamed.selectorName == renamed.label,"custom name round trip")
+            check(savedNames.selected == config.id && savedNames.models[1] == config,"rename leaves selection and peers alone")
+            var expected = astra
+            expected.alias = "写作助手 🌙"
+            check(renamed == expected,"only alias changes")
+            let request = try Wire.request(renamed,key:"",turns:[msg])
+            let payload = try JSONSerialization.jsonObject(with:request.httpBody!) as! Wire.Object
+            check(payload["model"] as? String == astra.model && !String(decoding:request.httpBody!,as:UTF8.self).contains(renamed.alias),"send original ID")
+            try names.renameModel(id:astra.id,to:"  ")
+            check(names.models[0] == astra && names.models[0].selectorShortName == "6.3 Astra","clear alias restores original name")
+            check((try? names.renameModel(id:UUID(),to:"unknown")) == nil && names.models[0] == astra,"reject missing profile")
             let levels = astra.efforts.filter(\.isFixed)
             check(levels.map(\.title) == ["轻度","中","高","极高","最高"],"Responses slider labels")
             named.style = .chat

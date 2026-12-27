@@ -330,5 +330,12 @@ struct Library: Codable {
         }
         return parts.joined(separator:"\n\n")
     }
+    mutating func renameModel(id: UUID, to name: String) throws {
+        guard let index = models.firstIndex(where:{ $0.id == id }) else {
+            throw AppError("此模型已被删除，请重新选择。")
+        }
+        models[index].alias = name.trimmed
+    }
+
     var active: Profile? { models.first(where: { $0.id == selected }) ?? models.first }
 }

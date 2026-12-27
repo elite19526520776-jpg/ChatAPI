@@ -2,15 +2,16 @@ import SwiftUI
 
 struct ModelsList: View {
     @EnvironmentObject var state: ChatState
+    @State private var renaming: Profile?
     @State private var deleting: Profile?
     @State private var editing: UUID?
     @State private var error: String?
     var body: some View {
         List {
             if !state.library.models.isEmpty {
-                Section("点按切换，点右侧图标编辑") {
+                Section("轻点切换，点铅笔改名") {
                     ForEach(state.library.models) { entry in
-                        HStack(spacing:12) {
+                        HStack(spacing:0) {
                             Button {
                                 state.choose(entry)
                                 state.panel = nil
@@ -20,12 +21,21 @@ struct ModelsList: View {
                                     Image(systemName:state.model?.id == entry.id ? "checkmark.circle.fill" : "circle")
                                         .foregroundStyle(state.model?.id == entry.id ? Color.blue : .secondary)
                                     VStack(alignment:.leading,spacing:5) {
-                                        Text(entry.label).lineLimit(1)
+                                        Text(entry.selectorName).lineLimit(1).truncationMode(.middle)
+                                        if !entry.alias.trimmed.isEmpty {
+                                            Text(entry.model).font(.caption).foregroundStyle(.secondary)
+                                                .lineLimit(1).truncationMode(.middle)
+                                        }
                                         Text(entry.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer(minLength:0)
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
+                            Button { renaming = entry } label: {
+                                Image(systemName:"pencil").frame(width:44,height:44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless).accessibilityLabel("自定义名称，" + entry.selectorName)
                             Button { editing = entry.id } label: {
                                 Image(systemName:"slider.horizontal.3").foregroundStyle(.blue).frame(width:32,height:39)
                             }.buttonStyle(.borderless).frame(width:42).accessibilityLabel("编辑 " + entry.label)
@@ -61,6 +71,9 @@ struct ModelsList: View {
             if let error { Text(error).foregroundStyle(.red) }
         }
         .navigationTitle("模型管理")
+        .sheet(item:$renaming) { profile in
+            ModelNameSheet(profile:profile,state:state)
+        }
         .navigationDestination(item:$editing) { id in
             if let entry = state.library.models.first(where:{ $0.id == id }) {
                 ModelEditor(profile:entry,fresh:false)
@@ -73,6 +86,79 @@ struct ModelsList: View {
                 do { try state.removeModel(entry) } catch { self.error = error.localizedDescription }
             }
         } message: { Text("保留历史对话。") }
+    }
+}
+
+private struct ModelNameField: View {
+    @Binding var name: String
+    let focus: FocusState<Bool>.Binding
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text("自定义名称（可选）").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing:6) {
+                TextField("例如：写作助手",text:$name)
+                    .focused(focus).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityLabel("模型自定义名称")
+                if !name.isEmpty {
+                    Button { name = ""; focus.wrappedValue = true } label: {
+                        Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width:44,height:44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless).accessibilityLabel("清空自定义名称")
+                }
+            }.frame(minHeight:44)
+            Text("留空使用原名。改名不会更改请求使用的模型 ID。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }.padding(.vertical,3)
+    }
+}
+
+struct ModelNameSheet: View {
+    let profile: Profile
+    let state: ChatState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var focused: Bool
+    @State private var name: String
+    @State private var failure: String?
+
+    init(profile: Profile,state: ChatState) {
+        self.profile = profile
+        self.state = state
+        _name = State(initialValue:profile.alias)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ModelNameField(name:$name,focus:$focused)
+                        .submitLabel(.done).onSubmit { save() }
+                } footer: {
+                    Text("模型 ID · " + profile.model).textSelection(.enabled)
+                }
+                if let failure { Text(failure).foregroundStyle(.red) }
+            }
+            .navigationTitle("自定义模型名称")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) { Button("保存") { save() } }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium,.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func save() {
+        do {
+            if name.trimmed != profile.alias {
+                try state.renameModel(id:profile.id,to:name)
+            }
+            dismiss()
+        } catch { failure = error.localizedDescription }
     }
 }
 
@@ -102,7 +188,6 @@ struct ModelEditor: View {
                             profile.root = row.1
                             profile.model = row.2
                             profile.style = row.3
-                            profile.alias = ""
                             profile.effort = .standard
                             profile.webSearch = nil
                             profile.reasoningSummary = nil
@@ -138,6 +223,7 @@ struct ModelEditor: View {
                 else { Text("可填基础地址或完整接口路径。更改地址时会清空当前输入的密钥。") }
             }
             Section("模型") {
+                ModelNameField(name:$profile.alias,focus:$focus)
                 HStack {
                     TextField("模型 ID",text:$profile.model).textInputAutocapitalization(.never)
                         .autocorrectionDisabled().focused($focus)
@@ -146,13 +232,11 @@ struct ModelEditor: View {
                 if !profile.isAstra && profile.style != .messages {
                     Button("在当前接口使用 GPT-6.3 Astra") {
                         profile.model = Profile.astra
-                        profile.alias = ""
                         profile.effort = .standard
                         profile.useTemperature = false
                         profile.visualGuidance = true
                     }.buttonStyle(.borderless)
                 }
-                TextField("显示名称（可选）",text:$profile.alias).focused($focus)
                 Toggle("流式输出",isOn:$profile.stream)
                 if profile.style == .responses {
                     Toggle("请求思考摘要",isOn:Binding(get:{ profile.reasoningSummary == true },set:{ profile.reasoningSummary = $0 }))
@@ -260,6 +344,7 @@ struct ModelEditor: View {
         do {
             var value = profile
             if copy { value.id = UUID() }
+            value.alias = value.alias.trimmed
             value.model = value.model.trimmed
             value.root = value.root.trimmed
             _ = try value.endpoint()

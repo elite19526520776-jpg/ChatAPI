@@ -126,7 +126,14 @@ final class ChatState: ObservableObject {
             library.models[index].effort = value
             save()
         }
-        if value == .automatic { notify("AI 决定每轮会额外请求一次模型，可能计费") }
+    }
+
+    // Rename the current record by ID, without activating it or rewriting its API key.
+    func renameModel(id: UUID, to name: String) throws {
+        var next = library
+        try next.renameModel(id:id,to:name)
+        try Disk.save(next)
+        library = next
     }
 
     func store(_ profile: Profile, key: String) throws {
@@ -204,9 +211,7 @@ final class ChatState: ObservableObject {
     func openAgent() {
         if inAgent && !more { show(.skills) }
         else {
-            let entering = !inAgent
             setAgent(chat.agent ?? AgentMode())
-            if entering && inAgent { notify("AI 自动选择每轮多请求一次模型，可能计费") }
         }
     }
 
