@@ -159,6 +159,7 @@ struct RootScreen: View {
                     Group {
                         if state.hasChat {
                             Transcript(focus:$focused,jumpRequest:jumpRequest)
+                                .id(state.chat.id)
                         } else {
                             Welcome(expanded:focused || state.canSend,suggestions:$suggestions) { value in
                                 state.draft = value

@@ -140,6 +140,7 @@ final class ChatState: ObservableObject {
             self.searchMode = privateMode || item.locked ? .off : self.library.preferredSearch
             self.more = false
             self.lastSent = nil
+            self.destination = nil
             self.chat = self.library.history.first(where:{ $0.id == item.id }) ?? item
             if let id = item.modelID, self.library.models.contains(where:{ $0.id == id }) {
                 self.library.selected = id
@@ -279,9 +280,10 @@ final class ChatState: ObservableObject {
         do { key = try KeyStore.apiKey(config.id) }
         catch { problem = error.localizedDescription; return }
         if again {
-            lastSent = nil
             if chat.turns.last?.user == false { chat.turns.removeLast() }
             guard chat.turns.last?.user == true else { return }
+            lastSent = chat.turns.last?.id
+            sendOrigin = .zero
         } else {
             if !chat.turns.contains(where:\.user) && chat.needsTitle == nil {
                 let line = question.split(separator:"\n").first.map(String.init) ?? files.first?.name ?? "新聊天"

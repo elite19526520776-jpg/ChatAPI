@@ -7,126 +7,199 @@ struct CanJumpToBottom: PreferenceKey {
     }
 }
 
+// One stable group per question (or memory receipt). Keep its identity as the
+// reply streams and as newer questions are appended.
+private struct Exchange: Identifiable {
+    let id: UUID
+    let turns: ArraySlice<Turn>
+
+    static func split(_ turns: [Turn]) -> [Exchange] {
+        guard !turns.isEmpty else { return [] }
+        var result: [Exchange] = []
+        var start = turns.startIndex
+        for i in turns.indices.dropFirst() where turns[i].user || turns[i].memoryID != nil {
+            result.append(Exchange(id:turns[start].id,turns:turns[start..<i]))
+            start = i
+        }
+        result.append(Exchange(id:turns[start].id,turns:turns[start...]))
+        return result
+    }
+}
+
+private enum FeedTarget: Hashable {
+    case question(UUID)
+    case result(UUID)
+    case end
+}
+
+// Scheduling should not invalidate every mounted message when the stream grows.
+@MainActor
+private final class FeedScrollQueue {
+    var pending: Task<Void,Never>?
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+}
+
 struct Transcript: View {
     @EnvironmentObject private var state: ChatState
     @Environment(\.accessibilityReduceMotion) private var reduce
     var focus: FocusState<Bool>.Binding
     let jumpRequest: Int
     private let gutter: CGFloat = 20
-    @State private var follow = true
+    private let inset: CGFloat = 16
     @State private var nearEnd = true
     @State private var dragging = false
-    @State private var pendingScroll: Task<Void,Never>?
-    private let bottom = "end"
+    // nil means the user is reading at their own position.
+    @State private var anchor: FeedTarget?
+    @State private var queue = FeedScrollQueue()
 
-    // Coalesce height changes without postponing the scroll on every incoming token.
-    private func scroll(_ proxy: ScrollViewProxy, anchor: UUID? = nil, animated: Bool = false) {
-        if anchor != nil || animated { cancelScroll() }
-        guard pendingScroll == nil else { return }
-        pendingScroll = Task { @MainActor in
+    private func scroll(_ proxy: ScrollViewProxy,to target: FeedTarget,animated: Bool = false) {
+        guard !dragging, queue.pending == nil else { return }
+        queue.pending = Task { @MainActor in
+            // The new header and its minimum height must both be in the layout.
             await Task.yield()
             guard !Task.isCancelled else { return }
-            pendingScroll = nil
+            queue.pending = nil
             guard !dragging else { return }
-            withAnimation(animated && !reduce ? .snappy(duration:0.31) : nil) {
-                if let anchor { proxy.scrollTo(anchor,anchor:.top) }
-                else if follow { proxy.scrollTo(bottom,anchor:.bottom) }
+            var transaction = Transaction(animation:animated && !reduce ? .snappy(duration:0.29) : nil)
+            transaction.disablesAnimations = transaction.animation == nil
+            withTransaction(transaction) {
+                proxy.scrollTo(target,anchor:target == .end ? .bottom : .top)
             }
         }
     }
 
-    private func cancelScroll() {
-        pendingScroll?.cancel()
-        pendingScroll = nil
-    }
-
-    private func position(_ proxy: ScrollViewProxy) {
-        cancelScroll()
+    private func move(_ proxy: ScrollViewProxy,to target: FeedTarget,animated: Bool = false) {
+        queue.cancel()
         dragging = false
+        if case .result = target { anchor = nil }
+        else { anchor = target }
+        scroll(proxy,to:target,animated:animated)
+    }
+
+    private func position(_ proxy: ScrollViewProxy,latest: UUID?) {
         if let id = state.destination {
-            follow = false
-            scroll(proxy,anchor:id,animated:true)
             state.destination = nil
-        } else if state.running, let question = state.chat.turns.last(where:\.user) {
-            // Keep a new question in view while the answer grows below it.
-            follow = false
-            scroll(proxy,anchor:question.id)
+            move(proxy,to:.result(id),animated:true)
+        } else if let latest, latest == state.lastSent {
+            move(proxy,to:.question(latest))
         } else {
-            follow = true
-            scroll(proxy)
+            move(proxy,to:.end)
         }
     }
 
-    @ViewBuilder private func row(_ turn: Turn) -> some View {
+    private func tracking(_ active: Bool,atEnd: Bool?) {
+        if active {
+            dragging = true
+            queue.cancel()
+            anchor = nil
+        } else if dragging {
+            dragging = false
+            // Releasing a drag never issues a scroll command. Only future
+            // growth of a live reply may follow the bottom.
+            anchor = (atEnd ?? nearEnd) ? .end : nil
+        }
+    }
+
+    @ViewBuilder private func row(_ turn: Turn,arrivalY: CGFloat?) -> some View {
         if let id = turn.memoryID { MemoryReceipt(id:id,created:turn.memoryDate) }
-        else if turn.user { UserText(turn:turn) }
-        else { Reply(turn:turn,isLast:state.chat.turns.last?.id == turn.id) }
+        else if turn.user {
+            UserText(state:state,turn:turn,arrivalY:arrivalY ?? 0,canSave:state.canUsePreferences)
+        } else {
+            let last = state.chat.turns.last?.id == turn.id
+            Reply(state:state,turn:turn,isLast:last,streaming:last && state.running,canSave:state.canUsePreferences)
+                .modifier(ReplyEntrance(stage:last && arrivalY != nil && !reduce))
+        }
     }
 
-    @ViewBuilder
-    private func messages(_ turns: [Turn],split: Int,height: CGFloat,pin: Bool) -> some View {
-        if split > 0 {
-            LazyVStack(alignment:.leading,spacing:31) {
-                ForEach(turns[..<split]) { turn in row(turn).id(turn.id) }
+    private func exchange(_ group: Exchange,latest: Bool,frame: GeometryProxy,proxy: ScrollViewProxy) -> some View {
+        let reserve = latest && group.id == state.lastSent
+        let arrivalY = reserve ? frame.frame(in:.global).minY + inset : nil
+        return VStack(alignment:.leading,spacing:0) {
+            Color.clear.frame(height:inset).id(FeedTarget.question(group.id))
+            VStack(alignment:.leading,spacing:31) {
+                ForEach(group.turns) { turn in
+                    row(turn,arrivalY:arrivalY).id(FeedTarget.result(turn.id))
+                }
             }
-            .padding(.bottom,31)
         }
-        VStack(alignment:.leading,spacing:31) {
-            ForEach(turns[split...]) { turn in row(turn).id(turn.id) }
+        // The header plus the end marker fill exactly one viewport for a
+        // short answer. Once the answer grows, its natural height takes over.
+        .frame(maxWidth:.infinity,minHeight:reserve ? max(0,frame.size.height - inset) : nil,
+               alignment:.topLeading)
+        .background {
+            if latest {
+                ReplyGrowth {
+                    guard anchor == .end, state.running, !dragging else { return }
+                    scroll(proxy,to:.end)
+                }
+            }
         }
-        .frame(minHeight:pin ? max(0,height - 32) : nil,alignment:.topLeading)
+        .padding(.bottom,latest ? 0 : 31 - inset)
     }
 
     var body: some View {
         GeometryReader { frame in
             ScrollViewReader { proxy in
-                let turns = state.chat.turns
-                let split = turns.lastIndex(where:{ $0.user || $0.memoryID != nil }) ?? turns.startIndex
-                let pin = state.running || (state.lastSent != nil && state.lastSent == turns[split...].first?.id)
+                let groups = Exchange.split(state.chat.turns)
+                let latest = groups.last?.id
                 ScrollView {
+                    // All vertical offsets come from measured rows. Changing an
+                    // offscreen height estimate must not relocate the last answer.
                     VStack(alignment:.leading,spacing:0) {
-                        messages(turns,split:split,height:frame.size.height,pin:pin)
-                        Color.clear.frame(height:16).id(bottom)
+                        ForEach(groups) { group in
+                            exchange(group,latest:group.id == latest,frame:frame,proxy:proxy)
+                        }
+                        Color.clear.frame(height:inset).id(FeedTarget.end)
                             .onGeometryChange(for:Bool.self) { edge in
-                                edge.frame(in:.named("feed")).maxY <= frame.size.height + 45
+                                edge.frame(in:.named("feed")).maxY <= frame.size.height + 6
                             } action: { close in
                                 nearEnd = close
-                                if close && !dragging && !pin { follow = true }
                             }
                     }
                     .environment(\.replyContentWidth,max(0,frame.size.width - 2 * gutter))
-                    .padding(.horizontal,gutter).padding(.top,16)
-                    .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { _ in
-                        if follow && !dragging { scroll(proxy) }
-                    }
+                    .padding(.horizontal,gutter)
                 }
                 .coordinateSpace(name:"feed")
+                .animation(nil,value:state.chat.turns.last?.id)
                 .scrollDismissesKeyboard(.interactively)
-                .modifier(TrackUserScroll { active in
-                    if active {
-                        dragging = true
-                        follow = false
-                        cancelScroll()
-                    } else if dragging {
-                        dragging = false
-                        follow = nearEnd
-                    }
-                })
+                .modifier(TrackUserScroll(change:tracking))
                 .simultaneousGesture(TapGesture().onEnded { focus.wrappedValue = false })
-                .onAppear { position(proxy) }
-                .onChange(of:state.chat.turns.last?.id) { _,_ in position(proxy) }
-                .onChange(of:state.destination) { _,id in if id != nil { position(proxy) } }
-                .onChange(of:frame.size.height) { _,_ in
-                    if follow && !dragging { scroll(proxy) }
+                .onChange(of:state.chat.turns.last?.id,initial:true) { _,_ in
+                    position(proxy,latest:latest)
                 }
-                .preference(key:CanJumpToBottom.self,value:!nearEnd && !follow)
-                .onChange(of:jumpRequest) { _,_ in
-                    dragging = false
-                    follow = true
-                    scroll(proxy,animated:true)
+                .onChange(of:state.destination) { _,id in
+                    if id != nil { position(proxy,latest:latest) }
                 }
-                .onDisappear { cancelScroll() }
+                .onChange(of:frame.size) { _,_ in
+                    // Keyboard dismissal can change the viewport after send.
+                    if let anchor { scroll(proxy,to:anchor) }
+                }
+                .onChange(of:state.running) { wasRunning,running in
+                    if wasRunning && !running && anchor == .end { scroll(proxy,to:.end) }
+                }
+                .preference(key:CanJumpToBottom.self,value:!nearEnd)
+                .onChange(of:jumpRequest) { _,_ in move(proxy,to:.end,animated:true) }
+                .onDisappear { queue.cancel() }
             }
+        }
+    }
+}
+
+// Keep the measurement local. The first layout of an exchange is not growth,
+// and changing the height should not invalidate the rest of the transcript.
+private struct ReplyGrowth: View {
+    let onGrowth: () -> Void
+    @State private var previous: CGFloat?
+
+    var body: some View {
+        Color.clear.onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
+            let old = previous
+            previous = height
+            if let old, height > old { onGrowth() }
         }
     }
 }
@@ -134,15 +207,17 @@ struct Transcript: View {
 // Newer systems report momentum separately, so an incoming token cannot
 // jump the list back to the bottom while a flick is still decelerating.
 private struct TrackUserScroll: ViewModifier {
-    let change: (Bool) -> Void
+    let change: (Bool,Bool?) -> Void
     @State private var vertical = false
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollPhaseChange { _,phase in
+            content.onScrollPhaseChange { _,phase,context in
                 switch phase {
-                case .interacting, .decelerating: change(true)
-                case .idle: change(false)
+                case .interacting, .decelerating: change(true,nil)
+                case .idle:
+                    let geometry = context.geometry
+                    change(false,geometry.visibleRect.maxY >= geometry.contentSize.height - 6)
                 default: break
                 }
             }
@@ -150,21 +225,25 @@ private struct TrackUserScroll: ViewModifier {
             content.simultaneousGesture(DragGesture(minimumDistance:10).onChanged { value in
                 if !vertical && abs(value.translation.height) > abs(value.translation.width) {
                     vertical = true
-                    change(true)
+                    change(true,nil)
                 }
             }.onEnded { _ in
-                if vertical { vertical = false; change(false) }
+                if vertical { vertical = false; change(false,nil) }
             })
         }
     }
 }
 
-struct UserText: View {
-    @EnvironmentObject private var state: ChatState
+// Pass action targets by reference and rendering inputs by value so changes
+// to the draft don't republish to every old message and attachment.
+private struct UserText: View {
+    let state: ChatState
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var origin: CGSize = .zero
     @State private var flying = false
     let turn: Turn
+    let arrivalY: CGFloat
+    let canSave: Bool
     var body: some View {
         HStack(spacing:0) {
             Spacer(minLength:42)
@@ -180,7 +259,7 @@ struct UserText: View {
             .contextMenu {
                 if !turn.text.isEmpty {
                     Button { UIPasteboard.general.string = turn.text } label: { Label("复制",systemImage:"doc.on.doc") }
-                    if state.canUsePreferences {
+                    if canSave {
                         Button { state.prepareMemory(turn.text) } label: { Label("保存到记忆",systemImage:"brain.head.profile") }
                     }
                 }
@@ -192,7 +271,10 @@ struct UserText: View {
                     Color.clear.onAppear {
                         guard !reduce, let start = state.takeSendOrigin(for:turn.id) else { return }
                         let end = bounds.frame(in:.global)
-                        origin = CGSize(width:start.minX - end.minX - 16,height:start.midY - end.midY)
+                        // The row may still be far below the screen when it first
+                        // appears. Animate toward the final top inset of the feed.
+                        let distance = max(0,start.midY - arrivalY - end.height / 2)
+                        origin = CGSize(width:start.minX - end.minX - 16,height:distance)
                         flying = true
                         Task { @MainActor in
                             await Task.yield()
@@ -208,11 +290,28 @@ struct UserText: View {
     }
 }
 
-struct Reply: View {
-    @EnvironmentObject var state: ChatState
+// Reserve the answer's space immediately. Fade it in as the question lands
+// without delaying the request or putting the network stream on a timer.
+private struct ReplyEntrance: ViewModifier {
+    let stage: Bool
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(!stage || visible ? 1 : 0)
+            .onChange(of:stage,initial:true) { _,active in
+                guard active, !visible else { return }
+                withAnimation(.easeOut(duration:0.14).delay(0.20)) { visible = true }
+            }
+    }
+}
+
+private struct Reply: View {
+    let state: ChatState
     let turn: Turn
     let isLast: Bool
-    private var streaming: Bool { state.running && isLast }
+    let streaming: Bool
+    let canSave: Bool
     private func rate(_ feedback: Int) {
         guard let i = state.chat.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
         state.chat.turns[i].feedback = turn.feedback == feedback ? 0 : feedback
@@ -258,10 +357,10 @@ struct Reply: View {
                     Button { state.speech.read(turn.text) } label: { icon("speaker.wave.2") }.accessibilityLabel("朗读或停止")
                     ShareLink(item:turn.text) { icon("square.and.arrow.up") }.accessibilityLabel("分享回复")
                     Menu {
-                        if isLast && !state.running {
+                        if isLast {
                             Button { state.send(again:true) } label: { Label("重新生成",systemImage:"arrow.clockwise") }
                         }
-                        if state.canUsePreferences {
+                        if canSave {
                             Button { state.prepareMemory(turn.text) } label: { Label("保存到记忆",systemImage:"brain.head.profile") }
                         }
                         Button { state.draft = turn.text } label: { Label("放入输入框",systemImage:"text.cursor") }
