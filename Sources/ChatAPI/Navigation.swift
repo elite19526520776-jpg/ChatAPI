@@ -13,8 +13,8 @@ struct SidePanel: View {
                 .onTapGesture { state.sidebar = false }
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
-                    SideLink(icon:"house",title:"首页") { state.more = false; state.sidebar = false }
-                    SideLink(icon:nil,title:"小鹿") { state.show(.deer) }
+                    SideLink(icon:"house",title:"首页") { state.sidebar = false; state.setAgent(nil) }
+                    SideLink(icon:"square.stack.3d.up",title:"Agent 工作模式") { state.openAgent() }
                     SideLink(icon:"circle.grid.2x2",title:"更多") { state.sidebar = false; state.more = true }
                     if !pins.isEmpty || !state.library.projects.isEmpty {
                         Text("置顶").font(.system(size:16,weight:.semibold)).padding(.top,34).padding(.bottom,14)
@@ -74,6 +74,7 @@ struct SidePanel: View {
             HStack(spacing:10) {
                 if item.locked { Image(systemName:"lock").font(.body) }
                 else if pin { Image(systemName:"pin") }
+                else if item.agent != nil { Image(systemName:"square.stack.3d.up").foregroundStyle(.indigo) }
                 Text(item.shownTitle).lineLimit(1)
                 Spacer(minLength:0)
             }.frame(height:48).contentShape(Rectangle())
@@ -104,16 +105,13 @@ private struct SidebarDrag: ViewModifier {
 }
 
 struct SideLink: View {
-    let icon: String?
+    let icon: String
     let title: String
     let action: () -> Void
     var body: some View {
         Button(action:action) {
             HStack(spacing:17) {
-                Group {
-                    if let icon { Image(systemName:icon) }
-                    else { DeerMark() }
-                }.frame(width:26,height:26)
+                Image(systemName:icon).frame(width:26,height:26)
                 Text(title)
             }.font(.system(size:22,weight:.semibold)).frame(height:56).contentShape(Rectangle())
         }
@@ -157,6 +155,7 @@ struct ChatMenu: View {
                 Button { state.show(.project) } label: { label("folder","添加到项目",chevron:true) }
                 action(state.chat.locked ? "lock.open" : "lock",state.chat.locked ? "解除锁定" : "锁定聊天") { state.toggleLock() }
             }
+            action("square.stack.3d.up","Agent 技能库") { state.show(.skills) }
             action("paperclip","聊天文件") { state.show(.files) }
             action("magnifyingglass","在聊天中查找") { state.show(.find) }
             if !state.temporary {

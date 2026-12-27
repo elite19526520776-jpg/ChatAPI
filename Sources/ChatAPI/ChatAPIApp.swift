@@ -42,27 +42,6 @@ struct RoundAction: View {
     }
 }
 
-struct DeerMark: View {
-    var body: some View {
-        Canvas { context,size in
-            let scale = size.width / 24
-            context.scaleBy(x:scale,y:scale)
-            var p = Path()
-            p.move(to:CGPoint(x:6,y:5))
-            for pair in [(13,3,8,-0.3),(21,10,22,1),(15,21,26,17),(5,20,10,25),(3,13,0,19),(6,5,-1,7)] {
-                p.addQuadCurve(to:CGPoint(x:CGFloat(pair.0),y:CGFloat(pair.1)),
-                               control:CGPoint(x:CGFloat(pair.2),y:CGFloat(pair.3)))
-            }
-            for x: CGFloat in [6,13] {
-                let y: CGFloat = x == 6 ? 12 : 10.5
-                p.move(to:CGPoint(x:x,y:y))
-                p.addQuadCurve(to:CGPoint(x:x+4,y:y-0.6),control:CGPoint(x:x+1.8,y:y-2.7))
-            }
-            context.stroke(p, with:.foreground, style:StrokeStyle(lineWidth:2.05,lineCap:.round,lineJoin:.round))
-        }.aspectRatio(1,contentMode:.fit)
-    }
-}
-
 struct RootScreen: View {
     @ObservedObject var state: ChatState
     @ObservedObject var speech: SpeechBox
@@ -119,6 +98,7 @@ struct RootScreen: View {
                 }
             }
         }
+        .onChange(of:state.inAgent) { _,_ in suggestions = false }
         .onChange(of:state.hasChat) { _,_ in suggestions = false }
         .onChange(of:state.temporary) { _,value in
             suggestions = false
@@ -163,6 +143,11 @@ struct RootScreen: View {
                         if state.hasChat {
                             Transcript(focus:$focused,jumpRequest:jumpRequest)
                                 .id(state.chat.id)
+                        } else if let mode = state.chat.agent {
+                            AgentHome(mode:mode,expanded:focused || state.canSend) { example in
+                                state.draft = example
+                                focused = true
+                            }
                         } else {
                             Welcome(expanded:focused || state.canSend,suggestions:$suggestions) { value in
                                 state.draft = value
@@ -221,6 +206,7 @@ struct RootScreen: View {
         .animation(motion,value:focused)
         .animation(motion,value:state.toast)
         .animation(motion,value:state.more)
+        .animation(motion,value:state.inAgent)
         .animation(motion,value:suggestions)
     }
 
@@ -256,8 +242,8 @@ struct RootScreen: View {
                 if state.hasChat && state.canUsePreferences {
                     conversationTitle
                     Spacer()
-                } else if state.temporary || state.chat.deer || state.chat.locked {
-                    Text(state.temporary ? "临时聊天" : (state.chat.locked ? "已锁定" : "小鹿"))
+                } else if state.temporary || state.inAgent || state.chat.locked {
+                    Text(state.temporary ? "临时聊天" : (state.chat.locked ? "已锁定" : "Agent 工作模式"))
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                         .lineLimit(1).padding(.horizontal,13).frame(minHeight:32).frost(17)
                     Spacer()
@@ -289,7 +275,7 @@ struct RootScreen: View {
             state.askTitle = true
         } label: {
             HStack(spacing:5) {
-                if state.chat.deer { DeerMark().frame(width:15,height:15) }
+                if state.inAgent { Image(systemName:"square.stack.3d.up.fill").font(.caption).foregroundStyle(.indigo) }
                 if state.titleJobs[state.chat.id] != nil {
                     Image(systemName:"sparkles").font(.caption).foregroundStyle(.blue)
                         .symbolEffect(.pulse,isActive:!reduce)
@@ -321,27 +307,35 @@ struct RootScreen: View {
 
     private var tabBar: some View {
         HStack(spacing:20) {
-            tab("首页，新聊天",active:!state.more && !state.chat.deer) {
+            tab(state.inAgent ? "返回普通聊天" : "首页，新聊天",active:!state.more && !state.inAgent) {
                 if state.more { state.more = false }
+                else if state.inAgent { state.setAgent(nil) }
                 else if suggestions { suggestions = false }
                 else { state.start() }
-            } icon: { Image(systemName:state.chat.deer || state.more ? "house" : "house.fill") }
-            tab("小鹿",active:state.chat.deer && !state.more) {
-                state.show(.deer)
-            } icon: { DeerMark().frame(width:22,height:22) }
+            } icon: { Image(systemName:state.inAgent || state.more ? "house" : "house.fill") }
+            tab("Agent 工作模式",active:state.inAgent && !state.more,width:98) {
+                suggestions = false
+                state.openAgent()
+            } icon: {
+                HStack(spacing:5) {
+                    Image(systemName:state.inAgent && !state.more ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                        .font(.system(size:17,weight:.semibold))
+                    Text("Agent").font(.system(size:15,weight:.semibold))
+                }
+            }
             tab("更多",active:state.more) { state.more.toggle() } icon: {
                 Image(systemName:state.more ? "circle.grid.2x2.fill" : "circle.grid.2x2")
             }
         }
         .font(.system(size:20,weight:.semibold)).buttonStyle(.plain)
         .padding(5).frost(28).padding(.top,11).padding(.bottom,4)
-        .animation(motion,value:state.chat.deer)
+        .animation(motion,value:state.inAgent)
     }
 
-    private func tab<Icon: View>(_ title: String,active: Bool,action: @escaping () -> Void,
+    private func tab<Icon: View>(_ title: String,active: Bool,width: CGFloat = 66,action: @escaping () -> Void,
                                  @ViewBuilder icon: () -> Icon) -> some View {
         Button(action:action) {
-            icon().frame(width:66,height:41).contentShape(Capsule())
+            icon().frame(width:width,height:44).contentShape(Capsule())
                 .background {
                     if active {
                         Capsule().fill(Color.accentColor.opacity(0.14))

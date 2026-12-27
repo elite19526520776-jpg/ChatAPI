@@ -47,11 +47,13 @@ enum SearchMode: String, Codable, CaseIterable, Identifiable {
 }
 
 enum Effort: String, CaseIterable, Codable, Identifiable {
-    case standard = "", low, medium, high, xhigh, max
+    case standard = "", automatic = "auto", low, medium, high, xhigh, max
+    var isFixed: Bool { self != .standard && self != .automatic }
     var id: String { rawValue }
     var title: String {
         switch self {
         case .standard: return "默认"
+        case .automatic: return "AI 决定"
         case .low: return "低"
         case .medium: return "中"
         case .high: return "高"
@@ -73,10 +75,10 @@ struct Profile: Identifiable, Codable, Equatable {
     var reasoningSummary: Bool?
     var imageGeneration: Bool?
     var fileGeneration: Bool?
-    func filePrompt(for question: String) -> String {
+    func filePrompt(for question: String,includeFormat: Bool = false) -> String {
         let tool = style == .responses && fileGeneration == true
         let requested = question.range(of:#"(?i)(文件|导出|下载|另存|文档|演示文稿|电子表格|生成.{0,12}表格|\b(?:file|download|export|document|excel|word|powerpoint)\b|pdf|docx?|pptx?|xlsx?|csv|\.md\b|\.html\b|\.txt\b)"#,options:.regularExpression) != nil
-        guard tool || visualEnabled || requested else { return "" }
+        guard tool || visualEnabled || requested || includeFormat else { return "" }
         return """
         仅在用户明确要求交付文件时使用以下规则。\(tool ? "可用 Python 工具生成实际文件并返回文件链接，尤其是 PDF、Office 和压缩包。" : "")
         文本文件可直接输出围栏，首行写三个反引号紧跟 file 和空格、带扩展名的文件名，例如 file 报告.md。下一行开始写完整内容，独占一行的相同围栏结束。可使用四个反引号包裹含代码块的文档。
@@ -91,7 +93,8 @@ struct Profile: Identifiable, Codable, Equatable {
         return name == Self.astra || name.hasPrefix(Self.astra + "-") || name == "gpt6.3astra"
     }
     var efforts: [Effort] {
-        var values: [Effort] = [.standard,.low,.medium,.high]
+        if style == .messages { return [.standard,.automatic] }
+        var values: [Effort] = [.standard,.automatic,.low,.medium,.high]
         if isAstra && style != .messages {
             values.append(.xhigh)
             if style == .responses { values.append(.max) }
@@ -179,6 +182,7 @@ struct Turn: Identifiable, Codable, Equatable {
     // Output-only media. Never serialize it as a user upload or title prompt.
     var generatedImages: [Data]?
     var outputFiles: [ReplyFile]?
+    var agentRun: AgentRun?
     // A receipt only references the local memory. It never contains a second copy.
     var memoryID: UUID?
     var memoryDate: Date?
@@ -198,7 +202,8 @@ struct ThreadItem: Identifiable, Codable {
     var archived = false
     var locked = false
     var project: String?
-    var deer = false
+    var deer: Bool? // Preserve legacy archives, never activate a role from them.
+    var agent: AgentMode?
     var route: String?
     var modelID: UUID?
     var needsTitle: Bool?
@@ -249,7 +254,7 @@ struct Library: Codable {
     var selected: UUID?
     var history: [ThreadItem] = []
     var projects: [String] = []
-    var persona = "你叫小鹿，是一位温暖、机灵的中文助手。和用户自然交流，先回答关键问题，遇到不确定的信息要说明。"
+    var persona: String? // Keep a pre-1.6 custom prompt when re-saving old data.
     var appearance = 0
     // Missing in archives created before 1.2.
     var clearGlass: Bool?
@@ -266,7 +271,7 @@ struct Library: Codable {
     var usesMemory: Bool { memoryEnabled ?? true }
 
     func instructions(for thread: ThreadItem, temporary: Bool) -> String {
-        var parts = thread.deer ? [persona] : []
+        var parts = [String]()
         if !temporary && !thread.locked {
             let customization = preferences.prompt
             if !customization.isEmpty { parts.append(customization) }

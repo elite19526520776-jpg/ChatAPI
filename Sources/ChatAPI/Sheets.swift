@@ -13,7 +13,7 @@ struct Sheets: View {
                 case .memories: MemoriesScreen()
                 case .addMemory: MemoryEditor(initial:state.memoryDraft)
                 case .web: WebSettings()
-                case .deer: DeerSettings()
+                case .skills: AgentLibrary(mode:state.chat.agent)
                 case .projects: Projects(adding:false)
                 case .project: Projects(adding:true)
                 case .folder: FolderContents(folder:state.folder)
@@ -47,7 +47,7 @@ struct MoreScreen: View {
                 tile("临时聊天","eyeglasses",.indigo) { state.start(privateMode:true) }
                 tile("已归档","archivebox.fill",.orange) { state.show(.archive) }
                 tile("语音对话","waveform.circle.fill",.teal) { state.more = false; state.show(.voice) }
-                tile("小鹿人设","person.crop.circle.fill",.purple) { state.show(.deer) }
+                tile("Agent 技能库","square.stack.3d.up.fill",.purple) { state.show(.skills) }
                 tile("个性化","slider.horizontal.3",.pink) { state.show(.personalize) }
                 tile("记忆","brain.head.profile",.indigo) { state.show(.memories) }
                 tile("聊天文件","paperclip",.green) { state.show(.files) }
@@ -88,7 +88,7 @@ struct Preferences: View {
                 NavigationLink { ModelsList() } label: {
                     Label("模型管理",systemImage:"cpu")
                 }
-                NavigationLink { DeerSettings() } label: { Label("小鹿的人设",systemImage:"person.crop.circle") }
+                NavigationLink { AgentLibrary(mode:state.chat.agent) } label: { Label("Agent 技能库",systemImage:"square.stack.3d.up") }
                 Picker("外观",selection:$state.library.appearance) {
                     Text("跟随系统").tag(0); Text("浅色").tag(1); Text("深色").tag(2)
                 }.onChange(of:state.library.appearance) { _,_ in state.save() }
@@ -121,43 +121,10 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.5.0")
+                LabeledContent("ChatAPI",value:"1.6.0")
                 Text("独立的第三方模型客户端。仅使用你自己填写的服务地址和 API Key。").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("设置")
-    }
-}
-
-struct DeerSettings: View {
-    @EnvironmentObject var state: ChatState
-    @State private var prompt = ""
-    var body: some View {
-        Form {
-            Section {
-                HStack {
-                    Spacer()
-                    VStack(spacing:12) {
-                        DeerMark().frame(width:58,height:58).foregroundStyle(.blue)
-                        Text("小鹿").font(.title2.bold())
-                        Text(state.model?.label ?? "还没有选择模型").foregroundStyle(.secondary).font(.subheadline)
-                    }.padding(.vertical,10)
-                    Spacer()
-                }
-            }.listRowBackground(Color.clear)
-            Section {
-                TextEditor(text:$prompt).frame(minHeight:132)
-            } header: { Text("角色提示词") } footer: {
-                Text("开启小鹿聊天后，角色提示词会和当前模型的系统提示词一起发送。")
-            }
-            Section {
-                Button("保存并开始聊天") {
-                    state.library.persona = prompt
-                    state.save()
-                    state.start(deer:true)
-                }
-                Button("恢复默认人设") { prompt = Library().persona }
-            }
-        }.onAppear { prompt = state.library.persona }
     }
 }
 

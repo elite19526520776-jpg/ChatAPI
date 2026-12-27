@@ -2,7 +2,7 @@ import SwiftUI
 import LocalAuthentication
 
 enum Panel: String, Identifiable {
-    case models, settings, deer, projects, project, files, find, search, archive, voice, folder, personalize, memories, web, addMemory
+    case models, settings, skills, projects, project, files, find, search, archive, voice, folder, personalize, memories, web, addMemory
     var id: String { rawValue }
 }
 
@@ -56,7 +56,11 @@ final class ChatState: ObservableObject {
     var model: Profile? { library.active }
     var canSend: Bool { !draft.trimmed.isEmpty || !files.isEmpty }
     var hasChat: Bool { !chat.turns.isEmpty }
-    var message: String { writingMemory ? "写下希望记住的内容" : (hasChat ? "发送消息" : "有问题，随便问") }
+    var inAgent: Bool { chat.agent != nil }
+    var message: String {
+        if writingMemory { return "写下希望记住的内容" }
+        return inAgent ? "描述要完成的任务" : (hasChat ? "发送消息" : "有问题，随便问")
+    }
     var history: [ThreadItem] { library.history.filter { !$0.archived }.sorted { $0.updated > $1.updated } }
     var tint: ColorScheme? { library.appearance == 0 ? nil : (library.appearance == 1 ? .light : .dark) }
 
@@ -157,8 +161,30 @@ final class ChatState: ObservableObject {
     func applyChange() { queuedChange?(); queuedChange = nil }
     func cancelChange() { queuedChange = nil }
 
-    func start(deer: Bool = false, privateMode: Bool = false, project: String? = nil) {
-        change(to:ThreadItem(project:project,deer:deer),privateMode:privateMode)
+    func start(privateMode: Bool = false, project: String? = nil) {
+        change(to:ThreadItem(project:project),privateMode:privateMode)
+    }
+
+    // Mode changes preserve the thread, unsent draft, attachments, and privacy mode.
+    func setAgent(_ mode: AgentMode?) {
+        guard !running else { notify("请等待本轮完成，或先停止生成"); return }
+        menu = false
+        sidebar = false
+        more = false
+        panel = nil
+        if chat.agent != mode {
+            chat.agent = mode
+            record(touch:false)
+        }
+    }
+
+    func openAgent() {
+        if inAgent && !more { show(.skills) }
+        else {
+            let entering = !inAgent
+            setAgent(chat.agent ?? AgentMode())
+            if entering && inAgent && (hasChat || canSend) { notify("AI 自动选择每轮多请求一次模型，可能计费") }
+        }
     }
 
     func authorize(_ action: @escaping @MainActor () -> Void) {
@@ -307,8 +333,11 @@ final class ChatState: ObservableObject {
         jobID = tag
         playback.begin(smooth:config.stream)
         running = true
-        let persona = [library.instructions(for:chat,temporary:temporary),config.visualPrompt,config.filePrompt(for:question)]
-            .filter { !$0.isEmpty }.joined(separator:"\n\n")
+        let preferences = library.instructions(for:chat,temporary:temporary)
+        let request = AgentRequest(mode:chat.agent,model:config,turns:context)
+        if let request, request.needsDecision {
+            playback.plan(request.chooseSkills ? "正在选择技能" : "正在评估任务难度")
+        }
         let index = chat.turns.count
         chat.turns.append(Turn(user:false,text:"",model:config.label,searchedWeb:false,
                                skippedSearch:withoutWeb || previous?.skippedSearch == true))
@@ -316,7 +345,20 @@ final class ChatState: ObservableObject {
         job = Task { [weak self] in
             guard let self,self.jobID == tag else { return }
             do {
-                let response = try await self.generate(mode:mode,config:requestedModel,key:key,
+                var execution = requestedModel
+                var instructions = [preferences,execution.visualPrompt]
+                if let request {
+                    let run = try await Client.decide(request,key:key)
+                    guard self.jobID == tag else { return }
+                    self.chat.turns[index].agentRun = run
+                    self.playback.begin(smooth:execution.stream)
+                    execution.effort = run.usedParameter ? run.depth : .standard
+                    instructions.append(run.instructions(profile:execution))
+                }
+                let wantsFiles = self.chat.turns[index].agentRun?.skillIDs.isEmpty == false
+                instructions.append(execution.filePrompt(for:question,includeFormat:wantsFiles))
+                let persona = instructions.filter { !$0.isEmpty }.joined(separator:"\n\n")
+                let response = try await self.generate(mode:mode,config:execution,key:key,
                                                        context:context,persona:persona,question:question,
                                                        tag:tag,index:index)
                 guard self.jobID == tag else { return }
@@ -351,11 +393,12 @@ final class ChatState: ObservableObject {
             guard let self,self.jobID == tag else { return }
             self.playback.receive(packet)
         }
+        let extended = chat.turns[index].agentRun != nil
         if mode != .always {
             let decide = mode == .automatic && config.webSearch != true && !question.isEmpty
             do {
                 return try await Client.answer(config,key:key,turns:context,persona:persona,
-                                               decideSearch:decide,update:receive)
+                                               decideSearch:decide,extended:extended,update:receive)
             } catch is SearchDecision.Requested {
                 // No answer text has been published. Discard the decision pass's
                 // timing and any provider-supplied summary before starting search.
@@ -385,7 +428,7 @@ final class ChatState: ObservableObject {
         playback.endSearch(results.links)
         // The second call cannot trigger another search.
         return try await Client.answer(config,key:key,turns:turns,
-                                       persona:persona + "\n\n" + SearchResults.instructions,update:receive)
+                                       persona:persona + "\n\n" + SearchResults.instructions,extended:extended,update:receive)
     }
 
     func allowRoute() { send(again:retry,approved:true,withoutWeb:retryWithoutWeb) }

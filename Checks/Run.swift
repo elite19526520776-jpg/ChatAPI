@@ -17,7 +17,7 @@ import FoundationNetworking
         check(try p.endpoint(models:true).absoluteString == "https://example.org/proxy/v1/models","models URL")
         for style in APIStyle.allCases {
             p.style = style
-            let req = try Wire.request(p,key:"test-placeholder",turns:[msg],persona:"小鹿")
+            let req = try Wire.request(p,key:"test-placeholder",turns:[msg],persona:"普通助手")
             let body = try JSONSerialization.jsonObject(with:req.httpBody!) as! Wire.Object
             let messages = (body["input"] ?? body["messages"]) as! [Wire.Object]
             let blocks = messages.last!["content"] as! [Wire.Object]
@@ -150,6 +150,69 @@ import FoundationNetworking
         let docItems = docBody["input"] as! [Wire.Object]
         check(docItems.count == 1 && (docItems.first?["content"] as? [Wire.Object])?.last?["type"] as? String == "input_file","input only")
         check((docBody["tools"] as? [Wire.Object])?.last?["type"] as? String == "code_interpreter","file generator")
+
+        let catalog = AgentSkill.catalog
+        check(catalog.count == 10 && Set(catalog.map(\.id)).count == 10,"unique mobile skills")
+        var pinned = AgentMode(effort:.medium)
+        for skill in catalog.prefix(4) { pinned.toggle(skill) }
+        check(pinned.selection == catalog.prefix(3).map(\.id),"pin three skills at most")
+        pinned.toggle(catalog[1])
+        check(pinned.selection == ["research","to-spec"],"tap to remove one skill")
+        var agentModel = astra
+        agentModel.effort = .standard
+        agentModel.prompt = "原始自定义指令"
+        agentModel.reasoningSummary = true
+        check(AgentRequest(mode:nil,model:agentModel,turns:[msg]) == nil,"plain chat skips classification")
+        let autoTask = AgentRequest(mode:AgentMode(),model:agentModel,turns:[msg])!
+        check(autoTask.needsDecision && autoTask.chooseSkills,"one shared decision")
+        let outcome = autoTask.resolve(#"{"skills":["research","xlsx","research"],"effort":"max"}"#)
+        check(outcome.skillIDs == ["research","xlsx"] && !outcome.localFallback,"ordered unique skills")
+        check(outcome.automaticDepth && outcome.depth == .max && outcome.usedParameter,"Astra Responses automatic depth")
+        check(outcome.instructions(profile:agentModel).contains("表格分析"),"workflow added")
+        let manualTask = AgentRequest(mode:pinned,model:agentModel,turns:[msg])!
+        let manual = manualTask.resolve(#"{"skills":["xlsx"],"effort":"low"}"#)
+        check(!manualTask.needsDecision && manual.manualSkills && manual.skillIDs == pinned.selection && manual.depth == .medium,"fixed choices skip planner")
+        let malformed = AgentRequest(mode:AgentMode(),model:agentModel,turns:[inputDoc])!.resolve("invalid")
+        check(malformed.localFallback && malformed.skillIDs == ["pdf"] && malformed.depth == .standard,"file extension fallback")
+        let unknown = autoTask.resolve(#"{"skills":["unlisted"],"effort":"auto"}"#)
+        check(unknown.localFallback && unknown.skillIDs.isEmpty && !unknown.usedParameter,"allow listed skills only")
+
+        let memoryReceipt = Turn(user:false,text:"记忆条目",memoryID:UUID())
+        let scoped = AgentRequest(mode:AgentMode(),model:agentModel,turns:[memoryReceipt,msg])!
+        let classification = try Wire.request(scoped.planner,key:"",turns:[Turn(user:true,text:scoped.excerpt)])
+        let decisionBody = try JSONSerialization.jsonObject(with:classification.httpBody!) as! Wire.Object
+        let decisionText = String(decoding:classification.httpBody!,as:UTF8.self)
+        check(decisionBody["tools"] == nil && decisionBody["reasoning"] == nil,"no planning tools or summary")
+        check(!["中文文本","日志.txt","image.jpg","记忆条目","原始自定义指令","AQID"].contains(where:decisionText.contains),"restricted planning input")
+        agentModel.style = .chat
+        agentModel.effort = .automatic
+        let depthOnly = AgentRequest(mode:nil,model:agentModel,turns:[msg])!
+        let chatChoice = depthOnly.resolve(#"{"skills":["pdf"],"effort":"max"}"#)
+        check(!depthOnly.chooseSkills && chatChoice.skillIDs.isEmpty && chatChoice.depth == .xhigh,"Chat depth ceiling")
+        agentModel.reasoningSummary = false
+        for style in APIStyle.allCases {
+            agentModel.style = style
+            let automatic = try Wire.request(agentModel,key:"",turns:[msg])
+            let automaticBody = try JSONSerialization.jsonObject(with:automatic.httpBody!) as! Wire.Object
+            check(automaticBody["reasoning_effort"] == nil && automaticBody["reasoning"] == nil,"no automatic parameter on the wire")
+        }
+        agentModel.style = .messages
+        let messageChoice = AgentRequest(mode:AgentMode(),model:agentModel,turns:[msg])!.resolve(#"{"skills":[],"effort":"high"}"#)
+        check(!messageChoice.usedParameter && messageChoice.automaticDepth,"Messages prompt guidance")
+        agentModel.style = .chat
+        agentModel.model = "custom-model"
+        let thirdParty = AgentRequest(mode:nil,model:agentModel,turns:[msg])!.resolve(#"{"effort":"high"}"#)
+        check(thirdParty.depth == .high && !thirdParty.usedParameter,"unknown provider prompt guidance")
+
+        let legacy = Library(history:[ThreadItem(turns:[msg],deer:true)],persona:"已停用的旧角色")
+        let restoredLegacy = try JSONDecoder().decode(Library.self,from:JSONEncoder().encode(legacy))
+        let legacyThread = restoredLegacy.history[0]
+        check(legacyThread.agent == nil && legacyThread.deer == true && legacyThread.turns == [msg],"read pre-Agent archive")
+        check(restoredLegacy.instructions(for:legacyThread,temporary:false).isEmpty,"legacy persona stays inactive")
+        let savedThread = ThreadItem(turns:[msg,Turn(user:false,text:"结果",agentRun:manual)],agent:pinned)
+        let agentHistory = try JSONDecoder().decode(ThreadItem.self,from:JSONEncoder().encode(savedThread))
+        check(agentHistory.agent == pinned && agentHistory.turns.last?.agentRun == manual,"restore skills and receipt")
+
         let finish = #"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#
         check(try play([a,finish]) == "你","stop without explicit end")
         check(try play([#"data: {"choices":"#,#"data: [{"delta":{"content":"分行内容"}}]}"#,"","data: [DONE]"]) == "分行内容","multi-line data")

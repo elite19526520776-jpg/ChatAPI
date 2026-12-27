@@ -15,6 +15,9 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
+            if let mode = state.chat.agent,!state.writingMemory {
+                AgentControls(mode:mode)
+            }
             if !state.files.isEmpty || importing {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack {
@@ -236,8 +239,8 @@ struct Composer: View {
                         }
                     }
                 }
-                if model.style != .messages {
-                    Section("推理强度") {
+                if !state.inAgent {
+                    Section("推理强度 · AI 决定会额外请求一次模型") {
                         ForEach(model.efforts) { value in
                             Button {
                                 var updated = model
@@ -253,7 +256,7 @@ struct Composer: View {
             } label: {
                 HStack(spacing:4) {
                     Text(model.label).fontWeight(.medium).lineLimit(1)
-                    if model.effort != .standard && model.style != .messages {
+                    if model.effort != .standard && !state.inAgent {
                         Text(model.effort.title).foregroundStyle(.secondary)
                     }
                 }.font(.system(size:15)).frame(height:44).padding(.leading,9)

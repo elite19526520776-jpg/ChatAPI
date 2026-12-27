@@ -160,11 +160,14 @@ struct ModelEditor: View {
                     Text("仅适用于支持这些选项的 Responses 服务。开启后，「由模型决定」改用服务商的搜索工具，引擎由服务商选定，可能计费。关闭后使用 Google，失败时尝试 Bing。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if profile.style != .messages {
-                    Picker("推理强度",selection:$profile.effort) {
-                        ForEach(profile.efforts) { Text($0.title).tag($0) }
-                    }
-                } else {
+                Picker("普通聊天推理强度",selection:$profile.effort) {
+                    ForEach(profile.efforts) { Text($0.title).tag($0) }
+                }
+                if profile.effort == .automatic {
+                    Text("每轮额外请求一次当前模型选择思考深度，可能增加用量。实际时间由服务商决定。Agent 可单独设置。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if profile.style == .messages {
                     Stepper("最大输出 \(profile.maxTokens) tokens",value:$profile.maxTokens,in:256...16384,step:256)
                 }
             }

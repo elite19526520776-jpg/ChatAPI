@@ -42,8 +42,8 @@ struct Welcome: View {
         let name = state.canUsePreferences && preferences.enabled ? preferences.name.trimmed : ""
         let hello = name.isEmpty ? day : "\(name)，\(day)"
         return VStack(spacing:6) {
-            Text(state.temporary ? "临时聊天" : state.chat.deer ? "小鹿在这里" : hello).lineLimit(2)
-            Text(state.temporary ? "不会出现在本机历史中" : state.chat.deer ? "今天想聊点什么？" : "今天有什么安排？")
+            Text(state.temporary ? "临时聊天" : hello).lineLimit(2)
+            Text(state.temporary ? "不会出现在本机历史中" : "今天有什么安排？")
                 .foregroundStyle(.secondary)
         }
         .font(.system(size:19)).multilineTextAlignment(.center)

@@ -71,13 +71,13 @@ enum Wire {
         case .chat:
             if !system.isEmpty { messages.insert(["role":"system","content":system], at:0) }
             body["messages"] = messages
-            if config.effort != .standard { body["reasoning_effort"] = config.effort.rawValue }
+            if config.effort.isFixed { body["reasoning_effort"] = config.effort.rawValue }
         case .responses:
             body["input"] = messages
             body["store"] = false
             if !system.isEmpty { body["instructions"] = system }
             var reasoning = [String:String]()
-            if config.effort != .standard { reasoning["effort"] = config.effort.rawValue }
+            if config.effort.isFixed { reasoning["effort"] = config.effort.rawValue }
             if config.reasoningSummary == true { reasoning["summary"] = "auto" }
             if !reasoning.isEmpty { body["reasoning"] = reasoning }
             var tools: [Object] = []

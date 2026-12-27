@@ -24,18 +24,41 @@ enum Client {
         return try Wire.modelList(data)
     }
 
+    // One bounded decision request for skill routing and reasoning together.
+    // No history files, visual tools, searches, or file downloads on this pass.
+    static func decide(_ task: AgentRequest,key: String) async throws -> AgentRun {
+        guard task.needsDecision else { return task.resolve(nil) }
+        let reply = try await withThrowingTaskGroup(of:String?.self) { group in
+            group.addTask {
+                try? await answer(task.planner,key:key,turns:[Turn(user:true,text:task.excerpt)],
+                                  persona:"",receiveFiles:false,planning:true) { _ in }
+            }
+            group.addTask {
+                try await Task.sleep(for:.seconds(20))
+                return nil
+            }
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
+        }
+        try Task.checkCancellation()
+        return task.resolve(reply)
+    }
+
     static func answer(_ config: Profile, key: String, turns: [Turn], persona: String,
-                       decideSearch: Bool = false,receiveFiles: Bool = true,
+                       decideSearch: Bool = false,receiveFiles: Bool = true,planning: Bool = false,extended: Bool = false,
                        update: @escaping @MainActor (Wire.Part) -> Void) async throws -> String {
         try Task.checkCancellation()
         let system = decideSearch ? persona + "\n\n" + SearchDecision.instructions : persona
-        let request = try Wire.request(config,key:key,turns:turns,persona:system)
+        var request = try Wire.request(config,key:key,turns:turns,persona:system)
+        if extended { request.timeoutInterval = 600 }
+        if planning { request.timeoutInterval = 20 }
         var decision = SearchDecision(enabled:decideSearch)
         let (stream,response) = try await session.bytes(for: request)
         defer { stream.task.cancel() }
         try Wire.validate(response)
         var reader = EventReader()
         var output = ""
+        var planningBytes = 0
         func publish(_ part: Wire.Part) async {
             if !part.piece.isEmpty || !part.thought.isEmpty || part.searching != nil ||
                 !part.sources.isEmpty || part.drawing != nil || !part.images.isEmpty ||
@@ -45,6 +68,10 @@ enum Client {
         }
         for try await line in stream.lines {
             try Task.checkCancellation()
+            if planning {
+                planningBytes += line.utf8.count + 1
+                guard planningBytes <= 256 * 1024 else { throw AppError("任务分类返回过长。") }
+            }
             let chunk = try reader.read(line)
             let more = try decision.consume(chunk,finished:reader.done)
             output += more

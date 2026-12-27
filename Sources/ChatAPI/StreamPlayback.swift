@@ -13,6 +13,7 @@ struct LiveFrame {
     var searchLabel = "正在搜索网页"
     var blocks: [AnswerBlock] = []
     var trail: [Int] = []
+    var planning: String?
     var considering = false
     var waiting: Bool { text.isEmpty || searching || considering }
 }
@@ -54,6 +55,10 @@ final class StreamPlayback: ObservableObject {
         clear()
         self.smooth = smooth && !UIAccessibility.isReduceMotionEnabled
         started = .now
+    }
+
+    func plan(_ label: String) {
+        frame.planning = label
     }
 
     func startSearch(_ engine: SearchEngine) {
@@ -187,7 +192,8 @@ final class StreamPlayback: ObservableObject {
         completed.text = frame.text
         if !frame.thought.trimmed.isEmpty { completed.thought = frame.thought.trimmed }
         let time = firstText ?? elapsed
-        if !(completed.searchedWeb == true && sources.isEmpty) && (completed.thought != nil || time >= 5) {
+        if frame.planning == nil && !(completed.searchedWeb == true && sources.isEmpty) &&
+            (completed.thought != nil || time >= 5) {
             completed.thinkingSeconds = time
         }
         completed.sources = sources.isEmpty ? nil : sources

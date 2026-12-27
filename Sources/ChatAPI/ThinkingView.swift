@@ -23,8 +23,16 @@ struct ReplyContent: View {
         let time = live ? frame.seconds : turn.thinkingSeconds
         let images = live ? frame.images : (turn.generatedImages ?? [])
         let files = live ? frame.files : (turn.outputFiles ?? [])
-        let starting = live && source.isEmpty && images.isEmpty && !frame.drawing && !frame.creatingFile && files.isEmpty
+        let starting = live && frame.planning == nil && source.isEmpty && images.isEmpty && !frame.drawing && !frame.creatingFile && files.isEmpty
         VStack(alignment:.leading,spacing:15) {
+            if live,let status = frame.planning {
+                HStack(spacing:8) {
+                    Image(systemName:"square.stack.3d.up.fill").foregroundStyle(.indigo)
+                    ShimmerLabel(title:status)
+                }
+            } else if let run = turn.agentRun {
+                AgentReceipt(run:run)
+            }
             if starting || !thought.isEmpty || (time ?? 0) >= 5 {
                 ThinkingRow(thought:thought,seconds:time,waiting:starting,
                             searching:frame.searching,searchLabel:frame.searchLabel,expanded:$expanded)
@@ -160,7 +168,8 @@ struct VoicePlayback: View {
     @ObservedObject var playback: StreamPlayback
     var body: some View {
         if playback.frame.waiting {
-            ShimmerLabel(title:playback.frame.searching ? playback.frame.searchLabel : "正在思考",web:playback.frame.searching)
+            ShimmerLabel(title:playback.frame.planning ?? (playback.frame.searching ? playback.frame.searchLabel : "正在思考"),
+                         web:playback.frame.searching)
         }
         if !playback.frame.text.isEmpty {
             ScrollViewReader { proxy in

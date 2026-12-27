@@ -107,7 +107,7 @@ struct MemoryCommand {
         if let prefix = prefixes.first(where:input.hasPrefix) ?? natural {
             let content = String(input.dropFirst(prefix.count).drop(while:{ $0.isWhitespace || "：:，,".contains($0) }))
             if prefix == "/remember " { return Self(value:content) }
-            // Keep a combined request such as “请记住我叫小鹿，然后帮我写个简介”
+            // Keep a combined request such as “请记住我叫小明，然后帮我写个简介”
             // from silently swallowing the actual task.
             if let split = content.range(of:#"[，,。；;！!\n]\s*(?:然后帮|然后请|然后给|然后查|接着帮|另外请|顺便帮|顺便查|顺便问|顺便给|再帮我|再请你|请帮我|现在请|/web )"#,
                                          options:.regularExpression) {
