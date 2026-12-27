@@ -4,8 +4,8 @@
 <dict>
     <key>CFBundleDisplayName</key><string>ChatAPI</string>
     <key>CFBundleName</key><string>ChatAPI</string>
-    <key>CFBundleShortVersionString</key><string>1.6.9</string>
-    <key>CFBundleVersion</key><string>18</string>
+    <key>CFBundleShortVersionString</key><string>1.6.10</string>
+    <key>CFBundleVersion</key><string>19</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>MinimumOSVersion</key><string>17.0</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>

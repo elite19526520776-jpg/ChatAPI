@@ -121,8 +121,13 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.6.9")
-                Text("独立的第三方模型客户端。仅使用你自己填写的服务地址和 API Key。").font(.footnote).foregroundStyle(.secondary)
+                LabeledContent("ChatAPI",value:"1.6.10")
+                Text("ChatAPI 与 ChatGPT 没有任何关系。")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal:false,vertical:true)
+                Text("无需登录 ChatAPI。请填写模型服务商提供的接口地址和模型 ID，并按需填写 API Key。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal:false,vertical:true)
             }
         }.navigationTitle("设置")
     }
