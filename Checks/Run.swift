@@ -77,6 +77,26 @@ import FoundationNetworking
         check(rest["store"] as? Bool == false && rest["instructions"] as? String == "系统","responses options")
         var astra = Profile(root:"https://example.org/v1",model:Profile.astra,style:.responses)
         check(astra.visualEnabled && astra.efforts.contains(.max),"Astra defaults")
+        do {
+            check(astra.selectorName == "GPT-6.3 Astra" && astra.selectorShortName == "6.3 Astra","selector names")
+            var named = astra
+            named.alias = "我的模型"
+            check(named.selectorName == named.alias && named.selectorShortName == named.alias,"keep custom alias")
+            let levels = astra.efforts.filter(\.isFixed)
+            check(levels.map(\.title) == ["轻度","中","高","极高","最高"],"Responses slider labels")
+            named.style = .chat
+            check(named.efforts.filter(\.isFixed) == [.low,.medium,.high,.xhigh],"Chat slider stops")
+            check(config.efforts.filter(\.isFixed) == [.low,.medium,.high],"generic slider stops")
+            named.style = .messages
+            check(named.efforts.filter(\.isFixed).isEmpty,"Messages omits fixed stops")
+            var library = Library(models:[astra,config])
+            check(library.selected == nil && library.active?.id == astra.id,"default uses first profile")
+            library.selected = config.id
+            check(library.active?.id == config.id,"explicit profile")
+            let mode = AgentMode(selection:["xlsx"],effort:.max)
+            check(mode.preference(for:config) == .automatic && mode.pinned.map(\.id) == ["xlsx"],"fallback keeps skills")
+            check(mode.preference(for:astra) == .max,"compatible profile restores preference")
+        }
         astra.webSearch = true
         astra.imageGeneration = true
         astra.effort = .max

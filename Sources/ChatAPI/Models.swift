@@ -54,7 +54,7 @@ enum Effort: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .standard: return "默认"
         case .automatic: return "AI 决定"
-        case .low: return "低"
+        case .low: return "轻度"
         case .medium: return "中"
         case .high: return "高"
         case .xhigh: return "极高"
@@ -113,6 +113,19 @@ struct Profile: Identifiable, Codable, Equatable {
     var temperature = 0.7
     var maxTokens = 4096
     var label: String { alias.trimmed.isEmpty ? model.trimmed : alias.trimmed }
+    // Format bare GPT identifiers for display only. Preserve aliases and provider paths.
+    private var gptDisplayName: String? {
+        let name = model.trimmed
+        guard alias.trimmed.isEmpty, name.lowercased().hasPrefix("gpt-"),
+              !name.contains("/"), !name.contains(":") else { return nil }
+        let parts = name.dropFirst(4).split(separator:"-",omittingEmptySubsequences:false)
+        guard let version = parts.first, version.first?.isNumber == true,
+              parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        let suffix = parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return ([String(version)] + suffix).joined(separator:" ")
+    }
+    var selectorName: String { gptDisplayName.map { "GPT-" + $0 } ?? label }
+    var selectorShortName: String { gptDisplayName ?? label }
     var host: String { (try? endpoint().host) ?? "" }
 
     func endpoint(models: Bool = false) throws -> URL {

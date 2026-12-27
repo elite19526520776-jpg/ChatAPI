@@ -6,6 +6,8 @@ struct Composer: View {
     @EnvironmentObject var state: ChatState
     var focus: FocusState<Bool>.Binding
     @ObservedObject var speech: SpeechBox
+    let showEffort: () -> Void
+    let showModels: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var document = false
     @State private var photos = false
@@ -253,36 +255,24 @@ struct Composer: View {
 
     @ViewBuilder private var modelControl: some View {
         if let model = state.model {
-            Menu {
-                Section("切换模型") {
-                    ForEach(state.library.models) { option in
-                        Button { state.choose(option) } label: {
-                            Label(option.label,systemImage:model.id == option.id ? "checkmark" : "cpu")
-                        }
-                    }
-                }
-                if !state.inAgent {
-                    Section("推理强度 · AI 决定会额外请求一次模型") {
-                        ForEach(model.efforts) { value in
-                            Button {
-                                var updated = model
-                                updated.effort = value
-                                if let i = state.library.models.firstIndex(where:{ $0.id == updated.id }) {
-                                    state.library.models[i] = updated; state.save()
-                                }
-                            } label: { Label(value.title,systemImage:model.effort == value ? "checkmark" : "gauge.medium") }
-                        }
-                    }
-                }
-                Button { state.show(.models) } label: { Label("模型管理",systemImage:"slider.horizontal.3") }
-            } label: {
+            let effort = state.effort(for:model)
+            Button(action:showEffort) {
                 HStack(spacing:4) {
-                    Text(model.label).fontWeight(.medium).lineLimit(1)
-                    if model.effort != .standard && !state.inAgent {
-                        Text(model.effort.title).foregroundStyle(.secondary)
-                    }
-                }.font(.system(size:15)).frame(height:44).padding(.leading,9)
-            }.foregroundStyle(.primary).disabled(state.running)
+                    Text(model.selectorShortName).font(.system(size:15,weight:.medium))
+                        .truncationMode(.middle).minimumScaleFactor(0.84)
+                    Text(effort.title).font(.system(size:14)).foregroundStyle(.secondary)
+                        .minimumScaleFactor(0.78).layoutPriority(1)
+                }
+                .lineLimit(1)
+                .padding(.leading,7).padding(.trailing,4)
+                .frame(minWidth:44,minHeight:45,alignment:.leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(.primary)
+            .disabled(state.running || speech.recording || importing)
+            .accessibilityLabel("模型和思考强度")
+            .accessibilityValue(model.selectorName + "，" + effort.title)
+            .accessibilityHint("轻点调整思考强度，再点模型名称切换模型")
+            .accessibilityAction(named:"选择模型",showModels)
         } else {
             Button("配置模型") { state.show(.models) }.font(.system(size:15,weight:.medium)).padding(.leading,10)
         }

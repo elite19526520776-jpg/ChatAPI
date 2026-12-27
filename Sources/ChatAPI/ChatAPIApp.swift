@@ -51,6 +51,9 @@ struct RootScreen: View {
     @State private var suggestions = false
     @State private var canJump = false
     @State private var jumpRequest = 0
+    @State private var tuning = false
+    @State private var pickingModel = false
+    @State private var restoreInputFor: UUID?
     @Namespace private var tabMotion
     private var motion: Animation? { reduce ? nil : .smooth(duration:0.25) }
 
@@ -74,7 +77,7 @@ struct RootScreen: View {
                 .presentationDragIndicator(.visible)
                 .preferredColorScheme(state.tint)
         }
-        .alert("提示",isPresented:Binding(get:{ state.problem != nil && state.panel == nil },set:{ if !$0 { state.problem = nil } })) {
+        .alert("提示",isPresented:Binding(get:{ state.problem != nil && state.panel == nil && !pickingModel },set:{ if !$0 { state.problem = nil } })) {
             Button("好",role:.cancel) {}
         } message: { Text(state.problem ?? "") }
         .alert("删除这段聊天？",isPresented:$state.confirmDelete) {
@@ -111,14 +114,19 @@ struct RootScreen: View {
             suggestions = false
             if value { speech.stopRecording() }
         }
-        .onChange(of:focused) { _,value in if value { suggestions = false } }
-        .onChange(of:state.sidebar) { _, value in if value { focused = false } }
-        .onChange(of:state.panel) { _, value in if value != nil { focused = false } }
+        .onChange(of:focused) { _,value in
+            if value { suggestions = false } else { tuning = false }
+        }
+        .onChange(of:state.draft) { _,_ in if tuning { tuning = false } }
+        .onChange(of:state.chat.id) { _,_ in closeSelector() }
+        .onChange(of:state.sidebar) { _, value in if value { closeSelector(); focused = false } }
+        .onChange(of:state.panel) { _, value in if value != nil { closeSelector(); focused = false } }
         .onChange(of:speech.problem) { _, message in
             if let message { state.problem = message; speech.problem = nil }
         }
         .onChange(of:phase) { _, value in
             if value == .background {
+                closeSelector()
                 speech.stopAll()
                 if state.chat.locked { state.reset() }
             }
@@ -127,6 +135,33 @@ struct RootScreen: View {
             if phase != .active && (state.chat.locked || state.temporary) {
                 Color.paper.ignoresSafeArea().overlay(Image(systemName:"lock.fill").font(.title))
             }
+        }
+    }
+
+    private func closeSelector() {
+        restoreInputFor = nil
+        tuning = false
+        pickingModel = false
+    }
+
+    private var canSelect: Bool {
+        phase == .active && state.panel == nil && !state.sidebar && !state.menu &&
+        !state.trackingHistory && !state.more && !state.running && !speech.recording &&
+        !state.writingMemory && state.model != nil && !pickingModel
+    }
+
+    private func presentModels() {
+        guard canSelect else { return }
+        restoreInputFor = focused ? state.chat.id : nil
+        tuning = false
+        focused = false
+        pickingModel = true
+    }
+
+    private func restoreKeyboard() {
+        defer { restoreInputFor = nil }
+        if restoreInputFor == state.chat.id && canSelect && state.problem == nil {
+            focused = true
         }
     }
 
@@ -166,7 +201,9 @@ struct RootScreen: View {
                     if state.more {
                         searchBar
                     } else {
-                        Composer(focus:$focused,speech:speech)
+                        Composer(focus:$focused,speech:speech,showEffort:{
+                            if canSelect { tuning = true }
+                        },showModels:presentModels)
                     }
                     if !focused {
                         tabBar.transition(reduce ? .opacity : .move(edge:.bottom).combined(with:.opacity))
@@ -178,10 +215,29 @@ struct RootScreen: View {
                                    startPoint:.top,endPoint:.bottom)
                         .padding(.top,-16).ignoresSafeArea(edges:.bottom).allowsHitTesting(false)
                 }
+                // Leave the same text field mounted and focused behind the selector.
+                .blur(radius:tuning && !reduce ? 9 : 0)
+                .opacity(tuning ? 0.03 : 1)
             }
-            .accessibilityHidden(state.menu)
+            .accessibilityHidden(state.menu || tuning)
             .modifier(HistoryReveal(state:state,presented:$state.sidebar,
-                                    enabled:!state.menu && state.panel == nil && phase == .active))
+                                    enabled:!state.menu && state.panel == nil && !tuning && !pickingModel && phase == .active))
+        }
+        .overlay(alignment:.bottom) {
+            ZStack(alignment:.bottom) {
+                if tuning,let model = state.model {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture { tuning = false }
+                        .accessibilityHidden(true)
+                    EffortSelector(model:model,effort:state.effort(for:model),
+                                   select:{ state.setEffort($0,for:model.id) },showModels:presentModels,
+                                   close:{ tuning = false })
+                        .transition(reduce ? .opacity : .opacity.combined(with:
+                            .scale(scale:0.30,anchor:UnitPoint(x:0.23,y:0.76))))
+                }
+            }
+        }
+        .overlay {
             if state.menu {
                 ChatMenu().transition(reduce ? .opacity : .opacity.combined(with:.scale(scale:0.72,anchor:.topTrailing)))
             }
@@ -190,6 +246,14 @@ struct RootScreen: View {
                     .frost().allowsHitTesting(false).transition(.opacity)
             }
         }
+        .sheet(isPresented:$pickingModel,onDismiss:restoreKeyboard) {
+            ModelSelectionSheet(models:state.library.models,selected:state.library.selected) { profile in
+                if !state.running { state.choose(profile) }
+                pickingModel = false
+            }
+            .preferredColorScheme(state.tint)
+        }
+        .animation(reduce ? .easeOut(duration:0.12) : .snappy(duration:0.24),value:tuning)
         .animation(motion,value:state.menu)
         .animation(motion,value:focused)
         .animation(motion,value:state.toast)

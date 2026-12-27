@@ -103,9 +103,29 @@ final class ChatState: ObservableObject {
         }
     }
 
-    func choose(_ profile: Profile) {
-        library.selected = profile.id
+    // A nil selection follows Library.active's first-profile default.
+    func choose(_ profile: Profile?) {
+        if let profile, !library.models.contains(where:{ $0.id == profile.id }) { return }
+        guard library.selected != profile?.id else { return }
+        library.selected = profile?.id
         save()
+    }
+
+    func effort(for profile: Profile) -> Effort {
+        chat.agent?.preference(for:profile) ?? profile.effort
+    }
+
+    func setEffort(_ value: Effort, for id: UUID) {
+        guard !running, let profile = model, profile.id == id,
+              profile.efforts.contains(value), (chat.agent?.effort ?? profile.effort) != value else { return }
+        if var mode = chat.agent {
+            mode.effort = value
+            setAgent(mode)
+        } else if let index = library.models.firstIndex(where:{ $0.id == id }) {
+            library.models[index].effort = value
+            save()
+        }
+        if value == .automatic { notify("AI 决定每轮会额外请求一次模型，可能计费") }
     }
 
     func store(_ profile: Profile, key: String) throws {
@@ -150,7 +170,7 @@ final class ChatState: ObservableObject {
             self.lastSent = nil
             self.destination = nil
             self.chat = self.library.history.first(where:{ $0.id == item.id }) ?? item
-            if let id = item.modelID, self.library.models.contains(where:{ $0.id == id }) {
+            if let id = item.modelID, id != self.model?.id, self.library.models.contains(where:{ $0.id == id }) {
                 self.library.selected = id
             }
         }
