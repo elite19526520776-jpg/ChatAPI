@@ -208,18 +208,16 @@ struct RootScreen: View {
                     } else {
                         Composer(focus:$focused,speech:speech,showEffort:{
                             if canSelect { tuning = true }
-                        },showModels:presentModels)
+                        },showModels:presentModels,obscured:tuning || pickingModel)
                     }
                     if !focused {
                         tabBar.transition(reduce ? .opacity : .move(edge:.bottom).combined(with:.opacity))
                     }
                 }
                 .fixedSize(horizontal:false,vertical:true)
-                .background {
-                    LinearGradient(colors:[.clear,Color.paper.opacity(0.12),Color.paper.opacity(0.40)],
-                                   startPoint:.top,endPoint:.bottom)
-                        .padding(.top,-16).ignoresSafeArea(edges:.bottom).allowsHitTesting(false)
-                }
+                // Keep the page backdrop continuous around the input. Reserve
+                // space above the rim instead of placing a second panel here.
+                .padding(.top,state.more ? 0 : 9)
                 .animation(motion,value:focused)
                 // Leave the same text field mounted and focused behind the selector.
                 .blur(radius:tuning && !reduce ? 9 : 0)

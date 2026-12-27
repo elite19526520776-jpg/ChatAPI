@@ -60,8 +60,17 @@ struct Welcome: View {
                             .matchedGeometryEffect(id:key,in:deck)
                             .transition(reduce ? .opacity : .opacity.combined(with:.offset(y:CGFloat(n) * 26)))
                     }
-                }.padding(.horizontal,21).padding(.bottom,18)
+                }.padding(.horizontal,21).padding(.bottom,46)
             }.scrollIndicators(.hidden)
+            // The final card can scroll completely above the feathered edge.
+            .mask {
+                VStack(spacing:0) {
+                    Rectangle()
+                    LinearGradient(colors:[.black,.black.opacity(0.72),.clear],
+                                   startPoint:.top,endPoint:.bottom)
+                        .frame(height:38)
+                }
+            }
         } else {
             VStack(spacing:0) {
                 Spacer(minLength:0)

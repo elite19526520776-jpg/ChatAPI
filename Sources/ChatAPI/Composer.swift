@@ -9,6 +9,7 @@ struct Composer: View {
     @ObservedObject var speech: SpeechBox
     let showEffort: () -> Void
     let showModels: () -> Void
+    let obscured: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var cameraOpen = false
@@ -163,18 +164,21 @@ struct Composer: View {
                     .transition(reduce ? .opacity : .scale(scale:0.65).combined(with:.opacity))
                 }
             }
-            .padding(.horizontal,5)
-            .padding(.top,expanded || stacked ? 0 : 5)
-            .padding(.bottom,5)
+            .padding(.horizontal,7)
+            .padding(.top,expanded || stacked ? 0 : 6)
+            .padding(.bottom,6)
         }
         .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { width in
             if width > 0 { availableWidth = width }
         }
-        .contentShape(RoundedRectangle(cornerRadius:27,style:.continuous))
+        .contentShape(RoundedRectangle(cornerRadius:28,style:.continuous))
         .simultaneousGesture(keyboardGesture)
         .onChange(of:swipe) { _,step in setKeyboard(step) }
-        .modifier(ComposerSurface(expanded:expanded,focused:focus.wrappedValue))
-        .padding(.bottom,focus.wrappedValue ? 8 : 0)
+        .modifier(ComposerSurface(expanded:expanded,focused:focus.wrappedValue,
+                                   generating:state.running,
+                                   visible:!obscured && !state.sidebar && !state.menu && state.panel == nil &&
+                                           !cameraOpen && !document && !photos && state.automaticPreview == nil))
+        .padding(.bottom,focus.wrappedValue ? 10 : 0)
         .animation(reduce ? nil : .snappy(duration:0.26),value:expanded)
         .animation(reduce ? nil : .snappy(duration:0.21),value:state.running)
         .animation(reduce ? nil : .snappy(duration:0.18),value:state.canSend)
