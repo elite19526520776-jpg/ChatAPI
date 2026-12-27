@@ -1,6 +1,13 @@
 import SwiftUI
 
 struct SidePanel: View {
+    @State private var deletionID: UUID?
+
+    private var deletionTarget: ThreadItem? {
+        guard let id = deletionID else { return nil }
+        return state.library.history.first { $0.id == id }
+    }
+
     @EnvironmentObject var state: ChatState
     @State private var expanded = false
     var body: some View {
@@ -63,12 +70,32 @@ struct SidePanel: View {
                 Image(systemName:"xmark").font(.system(size:16,weight:.medium)).foregroundStyle(.secondary).frame(width:44,height:44)
             }.accessibilityLabel("关闭侧栏").frame(maxHeight:.infinity,alignment:.top).padding(.top,6).padding(.trailing,12)
         }
+        .confirmationDialog("删除这段聊天？",isPresented:Binding(
+            get:{ deletionID != nil },
+            set:{ if !$0 { deletionID = nil } }
+        ),titleVisibility:.visible,presenting:deletionTarget) { item in
+            Button("删除对话",role:.destructive) {
+                state.deleteFromHistory(id:item.id)
+            }
+            Button("取消",role:.cancel) {}
+        } message: { item in
+            let warning = state.chat.id == item.id && (state.running || state.canSend)
+                ? "当前生成将停止，未发送的草稿和附件也会清空。" : ""
+            Text("将删除「\(item.shownTitle)」及其本机附件。\(warning)此操作无法撤销。")
+        }
+        .onChange(of:state.sidebar) { _,open in
+            if !open { deletionID = nil }
+        }
     }
 
     private func row(_ item: ThreadItem,pin: Bool) -> some View {
         let open = {
-            guard state.sidebar, !state.trackingHistory else { return }
+            guard state.sidebar, !state.trackingHistory, deletionID == nil else { return }
             state.open(item)
+        }
+        let requestDelete = {
+            guard state.sidebar, !state.trackingHistory, deletionID == nil else { return }
+            deletionID = item.id
         }
         return HStack(spacing:10) {
             if item.locked { Image(systemName:"lock").font(.body) }
@@ -78,18 +105,25 @@ struct SidePanel: View {
             Spacer(minLength:0)
         }
         .frame(height:48).contentShape(Rectangle())
-        // A drag wins even if the finger later returns to its starting point.
-        // Recognize alongside the list scroll and the parent edge gesture.
+        // A pan cancels both row actions, even when the finger slides back.
+        // The scroll view and the history reveal still receive the same drag.
         .simultaneousGesture(
             DragGesture(minimumDistance:6,coordinateSpace:.global)
-                .exclusively(before:TapGesture())
+                .exclusively(before:LongPressGesture(minimumDuration:0.5,maximumDistance:6)
+                    .exclusively(before:TapGesture()))
                 .onEnded { result in
-                    if case .second = result { open() }
+                    switch result {
+                    case .second(.first(true)): requestDelete()
+                    case .second(.second): open()
+                    default: break
+                    }
                 }
         )
         .accessibilityElement(children:.combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityHint("轻点打开，长按删除对话")
         .accessibilityAction { open() }
+        .accessibilityAction(named:"删除对话",requestDelete)
     }
 }
 

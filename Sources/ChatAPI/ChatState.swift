@@ -265,6 +265,32 @@ final class ChatState: ObservableObject {
         destination = nil
     }
 
+    // Keep the confirmed identity across reordering and device authentication.
+    func deleteFromHistory(id: UUID) {
+        guard let item = library.history.first(where:{ $0.id == id }) else { return }
+        if item.locked {
+            authorize { [weak self] in
+                self?.removeConfirmedConversation(id:id,authenticated:true)
+            }
+        } else {
+            removeConfirmedConversation(id:id,authenticated:false)
+        }
+    }
+
+    private func removeConfirmedConversation(id: UUID,authenticated: Bool) {
+        guard let item = library.history.first(where:{ $0.id == id }),
+              authenticated || !item.locked else { return }
+        if chat.id == id {
+            let keepSidebar = sidebar
+            deleteCurrent()
+            sidebar = keepSidebar
+        } else {
+            cancelTitle(id)
+            library.history.removeAll { $0.id == id }
+            save()
+        }
+    }
+
     func deleteCurrent() {
         cancelTitle(chat.id)
         stop()

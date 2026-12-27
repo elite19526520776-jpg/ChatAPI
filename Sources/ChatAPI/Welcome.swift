@@ -18,9 +18,8 @@ struct Welcome: View {
     }
 
     private let cards = [
-        Idea(icon:"⏰",title:"及时掌握 ChatGPT 的重要变化",
-             detail:"把更新说明贴过来，看看哪些变化会影响你常用的功能，哪些值得现在试试。",
-             action:"整理更新内容",prompt:"请根据下面的更新说明，用表格整理新功能、适用场景和注意事项。最后推荐一个我可以马上尝试的操作。\n"),
+        Idea(icon:"🌍",title:"今日要闻",detail:"快速了解今天发生的大事",
+             action:"查看今日要闻",prompt:"请简明梳理今天发生的重要新闻，说明发生了什么、有什么影响，并附上可核实的来源和日期。如果无法获取实时信息，请直接说明。"),
         Idea(icon:"📊",title:"把一组数据画成图",
              detail:"输入几组数字，回答里的数据表可以切换成条形图。点按图中的条形就能查看具体数值。",
              action:"开始分析",prompt:"请把以下数据整理成 Markdown 表格。第一列写项目名称，其余列只填数字，单位写在表头。再说明最值得注意的差异。\n"),
@@ -37,13 +36,13 @@ struct Welcome: View {
 
     private var greeting: some View {
         let hour = Calendar.current.component(.hour,from:Date())
-        let day = hour < 6 ? "夜深了 🌙" : hour < 12 ? "早上好！☕️" : hour < 18 ? "下午好！" : "晚上好！"
+        let day = hour < 6 ? "夜深了" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : "晚上好"
         let preferences = state.library.preferences
         let name = state.canUsePreferences && preferences.enabled ? preferences.name.trimmed : ""
-        let hello = name.isEmpty ? day : "\(name)，\(day)"
+        let hello = day + "，" + (name.isEmpty ? "ELITE" : name)
         return VStack(spacing:6) {
             Text(state.temporary ? "临时聊天" : hello).lineLimit(2)
-            Text(state.temporary ? "不会出现在本机历史中" : "今天有什么安排？")
+            Text(state.temporary ? "不会出现在本机历史中" : "今天想探索什么？")
                 .foregroundStyle(.secondary)
         }
         .font(.system(size:19)).multilineTextAlignment(.center)
@@ -108,6 +107,9 @@ struct Welcome: View {
                 Text(card.title).font(.system(size:15,weight:.semibold)).lineLimit(1)
                 Text(card.detail).font(.system(size:14)).foregroundStyle(.secondary).lineLimit(1)
             }.frame(maxWidth:.infinity,alignment:.leading)
+            if index == 0 {
+                Image(systemName:"arrow.up.right").font(.subheadline.weight(.medium)).accessibilityHidden(true)
+            }
         }
         .padding(.horizontal,15).frame(height:67).contentShape(Rectangle())
         .frost(26,interactive:true)
