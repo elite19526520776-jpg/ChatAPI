@@ -15,7 +15,7 @@ struct WebSettings: View {
                     ForEach(SearchMode.allCases) { mode in Label(mode.title,systemImage:mode.symbol).tag(mode) }
                 }.pickerStyle(.inline)
             } footer: {
-                Text("默认由当前模型判断是否需要查证。普通问题可直接回复，需要搜索时会再请求一次模型，可能额外计费。点输入栏的地球可单独设置当前聊天，或输入 /web 加空格和问题只搜一次。临时和锁定聊天默认关闭。")
+                Text("默认由当前模型判断是否需要查证。普通问题可直接回复，需要搜索时会再请求一次模型，可能额外计费。点输入栏的「＋ → 联网搜索」可单独设置当前聊天，或输入 /web 加空格和问题只搜一次。临时和锁定聊天默认关闭。")
             }
             Section("搜索顺序") {
                 LabeledContent("首选",value:"Google")

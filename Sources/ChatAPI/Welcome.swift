@@ -82,8 +82,9 @@ struct Welcome: View {
                     }
                     .padding(.horizontal,21).padding(.top,26)
                     .accessibilityHint("轻点展开所有建议，左右滑动切换")
-                    .simultaneousGesture(DragGesture(minimumDistance:18).onEnded { drag in
-                        guard abs(drag.translation.width) > 28 else { return }
+                    .simultaneousGesture(DragGesture(minimumDistance:18,coordinateSpace:.global).onEnded { drag in
+                        guard drag.startLocation.x > HistoryReveal.edgeWidth,
+                              abs(drag.translation.width) > max(28,abs(drag.translation.height)) else { return }
                         withAnimation(reduce ? nil : .snappy(duration:0.26)) {
                             index = (index + (drag.translation.width < 0 ? 1 : cards.count - 1)) % cards.count
                         }

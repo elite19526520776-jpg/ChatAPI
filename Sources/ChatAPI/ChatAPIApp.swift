@@ -143,11 +143,6 @@ struct RootScreen: View {
                         if state.hasChat {
                             Transcript(focus:$focused,jumpRequest:jumpRequest)
                                 .id(state.chat.id)
-                        } else if let mode = state.chat.agent {
-                            AgentHome(mode:mode,expanded:focused || state.canSend) { example in
-                                state.draft = example
-                                focused = true
-                            }
                         } else {
                             Welcome(expanded:focused || state.canSend,suggestions:$suggestions) { value in
                                 state.draft = value
@@ -184,16 +179,9 @@ struct RootScreen: View {
                         .padding(.top,-16).ignoresSafeArea(edges:.bottom).allowsHitTesting(false)
                 }
             }
-            .accessibilityHidden(state.sidebar || state.menu)
-            if !state.sidebar {
-                Color.clear.frame(width:18).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance:16).onEnded { drag in
-                        if drag.translation.width > 45 { state.sidebar = true }
-                    }).frame(maxWidth:.infinity,alignment:.leading)
-            }
-            if state.sidebar {
-                SidePanel().transition(reduce ? .opacity : .opacity.combined(with:.move(edge:.leading)))
-            }
+            .accessibilityHidden(state.menu)
+            .modifier(HistoryReveal(state:state,presented:$state.sidebar,
+                                    enabled:!state.menu && state.panel == nil && phase == .active))
             if state.menu {
                 ChatMenu().transition(reduce ? .opacity : .opacity.combined(with:.scale(scale:0.72,anchor:.topTrailing)))
             }
@@ -202,7 +190,7 @@ struct RootScreen: View {
                     .frost().allowsHitTesting(false).transition(.opacity)
             }
         }
-        .animation(motion,value:state.sidebar).animation(motion,value:state.menu)
+        .animation(motion,value:state.menu)
         .animation(motion,value:focused)
         .animation(motion,value:state.toast)
         .animation(motion,value:state.more)
@@ -242,8 +230,8 @@ struct RootScreen: View {
                 if state.hasChat && state.canUsePreferences {
                     conversationTitle
                     Spacer()
-                } else if state.temporary || state.inAgent || state.chat.locked {
-                    Text(state.temporary ? "临时聊天" : (state.chat.locked ? "已锁定" : "Agent 工作模式"))
+                } else if state.temporary || state.chat.locked {
+                    Text(state.temporary ? "临时聊天" : "已锁定")
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                         .lineLimit(1).padding(.horizontal,13).frame(minHeight:32).frost(17)
                     Spacer()
@@ -275,7 +263,6 @@ struct RootScreen: View {
             state.askTitle = true
         } label: {
             HStack(spacing:5) {
-                if state.inAgent { Image(systemName:"square.stack.3d.up.fill").font(.caption).foregroundStyle(.indigo) }
                 if state.titleJobs[state.chat.id] != nil {
                     Image(systemName:"sparkles").font(.caption).foregroundStyle(.blue)
                         .symbolEffect(.pulse,isActive:!reduce)

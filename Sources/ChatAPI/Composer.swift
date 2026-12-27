@@ -11,13 +11,11 @@ struct Composer: View {
     @State private var photos = false
     @State private var image: PhotosPickerItem?
     @State private var importing = false
+    @GestureState private var swipe = InputSwipe.pending
     private var expanded: Bool { focus.wrappedValue || state.writingMemory || state.canSend || speech.recording || importing }
 
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
-            if let mode = state.chat.agent,!state.writingMemory {
-                AgentControls(mode:mode)
-            }
             if !state.files.isEmpty || importing {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack {
@@ -36,10 +34,6 @@ struct Composer: View {
                 .font(.footnote.weight(.medium)).buttonStyle(.plain).foregroundStyle(.indigo)
                 .padding(.horizontal,12).frame(minHeight:34).background(Color.indigo.opacity(0.1),in:Capsule())
                 .padding(.leading,12).padding(.top,10).accessibilityHint("轻点退出记忆输入")
-            } else if expanded && state.searchMode == .always {
-                Label("每次搜索 · Google 优先",systemImage:"globe")
-                    .font(.footnote.weight(.medium)).foregroundStyle(.blue)
-                    .padding(.horizontal,14).padding(.top,12)
             }
             // Keep the same native input mounted as the keyboard appears.
             TextField(state.message,text:$state.draft,axis:.vertical)
@@ -58,7 +52,22 @@ struct Composer: View {
                         Button { document = true } label: { Label("添加文件",systemImage:"doc") }
                     }
                     Button { state.show(.models) } label: { Label("模型管理",systemImage:"cpu") }
-                    Button { state.show(.web) } label: { Label("联网搜索设置",systemImage:"globe") }
+                    if !state.writingMemory {
+                        Menu {
+                            Picker("当前聊天的联网方式",selection:$state.searchMode) {
+                                ForEach(SearchMode.allCases) { item in
+                                    Label(item.title,systemImage:item.symbol).tag(item)
+                                }
+                            }
+                            Section {
+                                Text(state.usesProviderSearch && state.searchMode == .automatic
+                                    ? "当前模型使用服务商内置搜索" : "优先 Google，失败时使用 Bing")
+                                Button { state.show(.web) } label: { Label("联网搜索设置",systemImage:"gearshape") }
+                            }
+                        } label: {
+                            Label("联网搜索 · " + state.searchMode.title,systemImage:"globe")
+                        }
+                    }
                     if state.canUsePreferences {
                         Button {
                             state.writingMemory = true
@@ -75,36 +84,7 @@ struct Composer: View {
                 } label: {
                     Image(systemName:"plus").font(.system(size:21,weight:.medium))
                         .frame(width:45,height:45).contentShape(Rectangle())
-                }.foregroundStyle(.primary).accessibilityLabel("添加附件和管理模型")
-                if !state.writingMemory {
-                    Menu {
-                        Picker("当前聊天的联网方式",selection:$state.searchMode) {
-                            ForEach(SearchMode.allCases) { item in
-                                Label(item.title,systemImage:item.symbol).tag(item)
-                            }
-                        }
-                        Section {
-                            Text(state.usesProviderSearch && state.searchMode == .automatic
-                                ? "当前模型使用服务商内置搜索" : "优先 Google，失败时使用 Bing")
-                            Button { state.show(.web) } label: { Label("联网搜索设置",systemImage:"gearshape") }
-                        }
-                    } label: {
-                        ZStack(alignment:.topTrailing) {
-                            Image(systemName:"globe").font(.system(size:20,weight:.medium))
-                                .frame(width:34,height:34)
-                                .background(Color.blue.opacity(state.searchMode == .always ? 0.14 : 0),in:Circle())
-                            if state.searchMode == .automatic {
-                                Image(systemName:"sparkles").font(.system(size:10,weight:.bold))
-                                    .foregroundStyle(.blue).background(Color.paper,in:Circle())
-                            } else if state.searchMode == .off {
-                                Image(systemName:"minus.circle.fill").font(.caption2).background(Color.paper,in:Circle())
-                            }
-                        }.frame(width:44,height:44).contentShape(Circle())
-                    }
-                    .foregroundStyle(state.searchMode == .off ? Color.secondary : Color.blue)
-                    .accessibilityLabel("联网搜索")
-                    .accessibilityValue(state.searchMode.title)
-                }
+                }.foregroundStyle(.primary).accessibilityLabel("添加附件、联网搜索和管理模型")
                 if expanded {
                     if state.writingMemory {
                         Text("\(state.draft.trimmed.count) / 300").font(.caption.monospacedDigit())
@@ -113,19 +93,24 @@ struct Composer: View {
                         modelControl.lineLimit(1).layoutPriority(-1)
                     }
                     Spacer(minLength:0)
-                    if focus.wrappedValue && !state.canSend && !speech.recording {
-                        RoundAction(name:"keyboard.chevron.compact.down",label:"收起键盘",size:16) { focus.wrappedValue = false }
-                            .foregroundStyle(.secondary)
-                    }
                 } else {
-                    Button {
-                        focus.wrappedValue = true
-                    } label: {
-                        Text(state.message).foregroundStyle(.secondary.opacity(0.8))
-                            .font(.system(size:17)).frame(maxWidth:.infinity,minHeight:45,alignment:state.running ? .leading : .center)
-                            .padding(.leading,state.running ? 4 : 0)
-                            .contentShape(Rectangle())
+                    Button { focus.wrappedValue = true } label: {
+                        ViewThatFits(in:.horizontal) {
+                            Text(state.message).fixedSize(horizontal:true,vertical:false)
+                            Text("发消息").fixedSize(horizontal:true,vertical:false)
+                            Text("消息").minimumScaleFactor(0.8)
+                        }
+                        .lineLimit(1).foregroundStyle(.secondary.opacity(0.8))
+                        .font(.system(size:17))
+                        .frame(maxWidth:.infinity,minHeight:45,alignment:state.inAgent || state.running ? .leading : .center)
+                        .padding(.leading,state.inAgent || state.running ? 4 : 0)
+                        .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("输入消息")
+                        .accessibilityHint("轻点或向上滑动打开键盘")
+                }
+                if let mode = state.chat.agent,!state.writingMemory {
+                    SkillChoice(mode:mode).frame(maxWidth:129).fixedSize(horizontal:true,vertical:false)
+                        .padding(.leading,3).layoutPriority(1)
                 }
                 if speech.recording {
                     RoundAction(name:"stop.circle.fill",label:"结束听写",size:29) { speech.stopRecording() }
@@ -156,13 +141,15 @@ struct Composer: View {
                 }
             }.padding(.horizontal,1).padding(.bottom,expanded ? 1 : 0)
         }
+        .contentShape(RoundedRectangle(cornerRadius:23,style:.continuous))
+        .simultaneousGesture(keyboardGesture)
+        .onChange(of:swipe) { _,step in setKeyboard(step) }
         .frost(expanded ? 23 : 25)
         .padding(.horizontal,expanded ? 12 : 20)
         .padding(.bottom,focus.wrappedValue ? 11 : 0)
         .animation(reduce ? nil : .snappy(duration:0.26),value:expanded)
         .animation(reduce ? nil : .snappy(duration:0.21),value:state.running)
         .animation(reduce ? nil : .snappy(duration:0.18),value:state.canSend)
-        .animation(reduce ? nil : .snappy(duration:0.20),value:state.searchMode)
         .animation(reduce ? nil : .smooth(duration:0.2),value:state.writingMemory)
         .photosPicker(isPresented:$photos,selection:$image,matching:.images)
         .onChange(of:image) { _, value in
@@ -197,6 +184,41 @@ struct Composer: View {
                 } catch { if state.chat.id == id { state.problem = error.localizedDescription } }
             }
         }
+    }
+
+    // Global deltas stay stable as the bar moves with the keyboard. Decide once
+    // per touch, leaving short taps, horizontal attachment drags and menus alone.
+    private enum InputSwipe {
+        case pending, vertical, ignored, show, hide
+
+        mutating func update(_ delta: CGSize) {
+            if self == .pending {
+                self = abs(delta.height) > abs(delta.width) * 1.25 ? .vertical : .ignored
+            }
+            guard self == .vertical else { return }
+            if delta.height >= 18 { self = .hide }
+            else if delta.height <= -18 { self = .show }
+        }
+    }
+
+    private func setKeyboard(_ step: InputSwipe) {
+        guard !speech.recording else { return }
+        if step == .hide && focus.wrappedValue { focus.wrappedValue = false }
+        if step == .show && !focus.wrappedValue { focus.wrappedValue = true }
+    }
+
+    private var keyboardGesture: some Gesture {
+        DragGesture(minimumDistance:7,coordinateSpace:.global)
+            .updating($swipe) { value,step,transaction in
+                transaction.animation = nil
+                step.update(value.translation)
+            }
+            .onEnded { value in
+                // A quick flick may cross the threshold only on the final event.
+                var final = swipe
+                final.update(value.translation)
+                setKeyboard(final)
+            }
     }
 
     nonisolated private static func readFile(_ url: URL) throws -> PayloadFile {

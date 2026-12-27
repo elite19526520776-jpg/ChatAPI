@@ -16,6 +16,8 @@ final class ChatState: ObservableObject {
     @Published var automaticPreview: ReplyFile?
     @Published var more = false
     @Published var sidebar = false
+    // Do not present a file over an in-progress gesture. No per-frame publication.
+    var trackingHistory = false
     @Published var menu = false
     @Published var temporary = false
     @Published var running = false
@@ -59,7 +61,7 @@ final class ChatState: ObservableObject {
     var inAgent: Bool { chat.agent != nil }
     var message: String {
         if writingMemory { return "写下希望记住的内容" }
-        return inAgent ? "描述要完成的任务" : (hasChat ? "发送消息" : "有问题，随便问")
+        return hasChat ? "发送消息" : "有问题，随便问"
     }
     var history: [ThreadItem] { library.history.filter { !$0.archived }.sorted { $0.updated > $1.updated } }
     var tint: ColorScheme? { library.appearance == 0 ? nil : (library.appearance == 1 ? .light : .dark) }
@@ -183,7 +185,7 @@ final class ChatState: ObservableObject {
         else {
             let entering = !inAgent
             setAgent(chat.agent ?? AgentMode())
-            if entering && inAgent && (hasChat || canSend) { notify("AI 自动选择每轮多请求一次模型，可能计费") }
+            if entering && inAgent { notify("AI 自动选择每轮多请求一次模型，可能计费") }
         }
     }
 
@@ -292,7 +294,7 @@ final class ChatState: ObservableObject {
         else { mode = searchMode }
 
         if mode == .always && question.isEmpty {
-            problem = "请输入搜索词，或把地球菜单改为「由模型决定」后直接发送附件。"
+            problem = "请输入搜索词，或在「＋ → 联网搜索」选择「由模型决定」后直接发送附件。"
             return
         }
         guard var config = model else { show(.models); return }
@@ -368,7 +370,7 @@ final class ChatState: ObservableObject {
                 self.chat.turns[index].text = response
                 if self.panel == .voice { self.speech.read(response) }
                 self.scheduleTitle(config:requestedModel,key:key)
-                if self.library.autoPreviewFiles != false, self.panel == nil, !self.menu, !self.sidebar,
+                if self.library.autoPreviewFiles != false, self.panel == nil, !self.menu, !self.sidebar, !self.trackingHistory,
                    !self.more, !self.confirmReplace, self.draft.isEmpty, self.files.isEmpty,
                    UIApplication.shared.applicationState == .active {
                     self.automaticPreview = self.chat.turns[index].outputFiles?.first(where:{ $0.canAutoPreview })
