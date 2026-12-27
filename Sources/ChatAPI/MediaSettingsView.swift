@@ -45,7 +45,7 @@ struct MediaSettingsView: View {
             }
             Section("使用方式") {
                 Text("直接发送「画一张雨后的街景」或「生成一段海浪拍岸的视频」。确认提示词后，客户端才会请求对应的生成服务。")
-                Text("每轮最多提交一项任务。生成服务仅收到提示词和你配置的参数，不会自动收到历史、附件或聊天模型的密钥。停止等待不会撤销服务商已经接收的任务。")
+                Text("每轮最多提交一项任务。文生图和文生视频仅发送提示词与配置参数。提交局部编辑时，服务商还会收到整张图片、编辑要求和选区蒙版。停止等待不会撤销服务商已经接收的任务。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -100,6 +100,17 @@ private struct MediaServiceEditor: View {
             } header: { Text("服务商") } footer: {
                 Text("填写完整 HTTPS 路径。密钥存入本机钥匙串。选择「无需密钥」并保存会移除此项密钥。")
             }
+            if kind == .image {
+                Section {
+                    field("局部编辑地址（可选）","https://example.com/v1/images/edits",
+                          Binding(get:{ service.editEndpoint ?? "" },set:{ service.editEndpoint = $0 }))
+                        .keyboardType(.URL)
+                    field("编辑模型 ID（可选）","默认使用生图模型",
+                          Binding(get:{ service.editModel ?? "" },set:{ service.editModel = $0 }))
+                } header: { Text("圈选编辑") } footer: {
+                    Text("生图路径以 /images/generations 结尾时自动推导 /images/edits。自定义地址须与生图接口同域、同端口，使用相同的密钥。编辑服务需支持 image 和 mask 表单上传。")
+                }
+            }
             Section {
                 field("尺寸（可选）",kind == .image ? "1024x1024" : "1280x720",$service.size)
                 if kind == .video { field("时长（秒，可选）","例如 4",$service.seconds).keyboardType(.numberPad) }
@@ -149,6 +160,9 @@ private struct MediaServiceEditor: View {
             let secret = service.auth == .none ? "" : key.trimmed
             guard secret.isEmpty || !service.endpoint.isEmpty else { throw AppError("请先填写生成地址。") }
             _ = try service.options()
+            if kind == .image, service.editEndpoint?.trimmed.isEmpty == false {
+                _ = try service.editingService()
+            }
             if service.enabled {
                 try service.validate(kind)
                 _ = try service.request(kind:kind,key:secret,prompt:"check")

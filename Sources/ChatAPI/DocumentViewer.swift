@@ -26,6 +26,8 @@ struct DocumentViewer: View {
     @State private var raw = false
     @State private var text: String?
     @State private var prepared = false
+    @State private var rasterPreview: UIImage?
+    @State private var rasterFailed = false
 
     private var type: UTType { UTType(filenameExtension:file.ext) ?? .data }
     private var canRenderText: Bool { (file.data?.count ?? 0) <= 320_000 }
@@ -39,7 +41,21 @@ struct DocumentViewer: View {
         }
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if ReplyFile.pictures.contains(file.ext), let data = file.data, !rasterFailed {
+            if let rasterPreview { PictureViewer(original:data,preview:rasterPreview) }
+            else {
+                ProgressView("正在打开图片").task {
+                    do {
+                        let image = try await PictureRaster.thumbnailForEditing(data)
+                        if !Task.isCancelled { rasterPreview = image }
+                    } catch { if !Task.isCancelled { rasterFailed = true } }
+                }
+            }
+        } else { documentBody }
+    }
+
+    private var documentBody: some View {
         NavigationStack {
             Group {
                 if !prepared { ProgressView("正在打开文件") }

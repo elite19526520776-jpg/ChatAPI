@@ -79,6 +79,7 @@ struct AnswerPicture: View {
     @State private var appeared = false
     @State private var picture: UIImage?
     @State private var remoteData: Data?
+    @State private var originalBytes: Data?
     @State private var failure: String?
     @State private var attempt = 0
     @State private var expanded = false
@@ -104,6 +105,7 @@ struct AnswerPicture: View {
                 HStack {
                     Text(title).lineLimit(2)
                     Spacer()
+                    if let originalBytes { PictureDownload(data:originalBytes) }
                     Button { UIPasteboard.general.image = picture } label: {
                         Image(systemName:"doc.on.doc").frame(width:36,height:36)
                     }.accessibilityLabel("复制图片")
@@ -148,7 +150,7 @@ struct AnswerPicture: View {
             return rect.maxY >= -300 && rect.minY <= viewport + 300
         } action: { visible in
             nearby = visible
-            if !visible && !expanded { picture = nil }
+            if !visible && !expanded { picture = nil; originalBytes = nil }
         }
         .preference(key:PreviewMeasurements.self,value:min(520,width / aspect))
         .task(id:loading) {
@@ -162,6 +164,7 @@ struct AnswerPicture: View {
                 try Task.checkCancellation()
                 aspect = image.size.width / image.size.height
                 if source.remote { remoteData = bytes }
+                originalBytes = bytes
                 if nearby || expanded {
                     let fade = !appeared && !reduce
                     appeared = true
@@ -172,21 +175,14 @@ struct AnswerPicture: View {
             }
         }
         .fullScreenCover(isPresented:$expanded) {
-            if let picture {
-                ZStack(alignment:.topTrailing) {
-                    Color.black.ignoresSafeArea()
-                    ZoomPicture(image:picture).ignoresSafeArea()
-                    Button { expanded = false } label: {
-                        Image(systemName:"xmark").font(.headline).foregroundStyle(.white)
-                            .frame(width:44,height:44).background(.black.opacity(0.58),in:Circle())
-                    }.accessibilityLabel("关闭图片").padding()
-                }
+            if let picture,let originalBytes {
+                PictureViewer(original:originalBytes,preview:picture)
             }
         }
     }
 }
 
-private struct ZoomPicture: UIViewRepresentable {
+struct ZoomPicture: UIViewRepresentable {
     let image: UIImage
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> UIScrollView {

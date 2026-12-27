@@ -10,6 +10,24 @@ import FoundationNetworking
             precondition(value, "Failed: " + title)
             checks += 1
         }
+        // Verify edit request structure without creating a network task.
+        do {
+            var service = MediaService.start(.image)
+            service.enabled = true
+            service.endpoint = "https://pictures.example.org/v1/images/generations"
+            service.model = "image-model"
+            let edit = try service.editingService()
+            check(edit.endpoint == "https://pictures.example.org/v1/images/edits","default edit route")
+            let req = try edit.maskedRequest(key:"example",input:Data([4]),mask:Data([8]),instruction:"蓝色")
+            let body = String(decoding:req.httpBody ?? Data(),as:UTF8.self)
+            check(body.contains("name=\"mask\"") && body.contains("name=\"image\"") &&
+                body.contains("蓝色") && req.httpMethod == "POST","masked editing request")
+            service.editEndpoint = "https://different.example.org/edits"
+            check((try? service.editingService()) == nil,"separate host denied")
+            service.editEndpoint = "https://pictures.example.org/edit"
+            service.editModel = "editor"
+            check(try service.editingService().model == "editor","separate edit model")
+        }
         // Offline media routing fixtures. These only construct and parse data.
         do {
             var settings = MediaSettings()

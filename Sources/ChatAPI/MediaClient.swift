@@ -50,9 +50,14 @@ enum MediaClient {
     static func generate(_ kind: MediaKind,service: MediaService,key: String,prompt: String,
                          progress: @escaping @MainActor (String) -> Void) async throws -> GeneratedMedia {
         guard service.enabled else { throw AppError("生成接口已关闭。") }
+        let create = try service.request(kind:kind,key:key,prompt:prompt)
+        return try await perform(kind,service:service,key:key,create:create,progress:progress)
+    }
+
+    static func perform(_ kind: MediaKind,service: MediaService,key: String,create: URLRequest,
+                        progress: @escaping @MainActor (String) -> Void) async throws -> GeneratedMedia {
         let label = kind == .image ? "图片" : "视频"
         let limit = (kind == .image ? 10 : 20) * mb
-        let create = try service.request(kind:kind,key:key,prompt:prompt)
         await progress("正在生成" + label)
         var result = try MediaResponse.parse(try await fetch(create,limit:32 * mb),kind:kind)
         let deadline = ContinuousClock.now.advanced(by:.seconds(900))

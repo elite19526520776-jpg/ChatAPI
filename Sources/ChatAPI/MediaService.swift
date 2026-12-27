@@ -20,6 +20,8 @@ struct MediaService: Codable, Equatable {
     enum Format: String, Codable, CaseIterable {
         case json = "JSON", form = "multipart/form-data"
     }
+    var editEndpoint: String?
+    var editModel: String?
     var enabled = false
     var endpoint = ""
     var model = ""

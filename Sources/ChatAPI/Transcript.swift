@@ -48,6 +48,7 @@ struct Transcript: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     var focus: FocusState<Bool>.Binding
     let jumpRequest: Int
+    let onRead: () -> Void
     private let gutter: CGFloat = 20
     private let inset: CGFloat = 16
     @State private var nearEnd = true
@@ -93,9 +94,13 @@ struct Transcript: View {
 
     private func tracking(_ active: Bool,atEnd: Bool?) {
         if active {
+            let began = !dragging
             dragging = true
             queue.cancel()
             anchor = nil
+            if began && state.chat.turns.contains(where:{ !$0.user && $0.memoryID == nil }) {
+                onRead()
+            }
         } else if dragging {
             dragging = false
             // Releasing a drag never issues a scroll command. Only future

@@ -104,6 +104,10 @@ struct RootScreen: View {
     @State private var suggestions = false
     @State private var canJump = false
     @State private var jumpRequest = 0
+    // Scope the hidden state to one conversation. Manual restoration is
+    // sticky while the current reply streams, including after keyboard changes.
+    @State private var readingThread: UUID?
+    private var reading: Bool { readingThread == state.chat.id }
     @State private var tuning = false
     @State private var pickingModel = false
     @State private var restoreInputFor: UUID?
@@ -170,7 +174,16 @@ struct RootScreen: View {
             if value { suggestions = false } else { tuning = false }
         }
         .onChange(of:state.draft) { _,_ in if tuning { tuning = false } }
-        .onChange(of:state.chat.id) { _,_ in closeSelector() }
+        .onChange(of:state.chat.id,initial:true) { _,id in
+            readingThread = state.chat.turns.contains(where:{ !$0.user && $0.memoryID == nil }) ? id : nil
+            closeSelector()
+        }
+        .onChange(of:state.chat.turns.last?.id) { _,_ in
+            if let latest = state.chat.turns.last, !latest.user, latest.memoryID == nil, !state.more {
+                readingThread = state.chat.id
+            }
+        }
+        .onChange(of:state.hasChat) { _,hasChat in if !hasChat { readingThread = nil } }
         .onChange(of:state.sidebar) { _, value in if value { closeSelector(); focused = false } }
         .onChange(of:state.panel) { _, value in if value != nil { closeSelector(); focused = false } }
         .onChange(of:speech.problem) { _, message in
@@ -228,7 +241,11 @@ struct RootScreen: View {
                 ZStack {
                     Group {
                         if state.hasChat {
-                            Transcript(focus:$focused,jumpRequest:jumpRequest)
+                            Transcript(focus:$focused,jumpRequest:jumpRequest,onRead:{
+                                guard !reading, !state.more, !state.sidebar, !state.trackingHistory,
+                                      !state.menu, !tuning, !pickingModel else { return }
+                                readingThread = state.chat.id
+                            })
                                 .id(state.chat.id)
                         } else {
                             Welcome(expanded:focused || state.canSend,suggestions:$suggestions) { value in
@@ -259,7 +276,20 @@ struct RootScreen: View {
                         },showModels:presentModels,obscured:tuning || pickingModel)
                     }
                     if !focused {
-                        tabBar.transition(reduce ? .opacity : .move(edge:.bottom).combined(with:.opacity))
+                        if reading && !state.more && state.hasChat {
+                            Button { readingThread = nil } label: {
+                                Capsule().fill(.secondary.opacity(0.45))
+                                    .frame(width:38,height:4)
+                                    .frame(maxWidth:.infinity,minHeight:44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("显示首页、Agent 和更多")
+                            .accessibilityHint("轻点此处恢复底部导航")
+                            .transition(.opacity)
+                        } else {
+                            tabBar.transition(reduce ? .opacity : .move(edge:.bottom).combined(with:.opacity))
+                        }
                     }
                 }
                 .fixedSize(horizontal:false,vertical:true)
@@ -267,6 +297,7 @@ struct RootScreen: View {
                 // space above the rim instead of placing a second panel here.
                 .padding(.top,state.more ? 0 : 9)
                 .animation(motion,value:focused)
+                .animation(reduce ? nil : .smooth(duration:0.28),value:reading)
                 // Leave the same text field mounted and focused behind the selector.
                 .blur(radius:tuning && !reduce ? 9 : 0)
                 .opacity(tuning ? 0.03 : 1)
