@@ -204,7 +204,7 @@ struct Composer: View {
                 }
                 if model.style != .messages {
                     Section("推理强度") {
-                        ForEach(Effort.allCases) { value in
+                        ForEach(model.efforts) { value in
                             Button {
                                 var updated = model
                                 updated.effort = value

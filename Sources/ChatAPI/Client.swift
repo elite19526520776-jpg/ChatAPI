@@ -37,7 +37,8 @@ enum Client {
         var reader = EventReader()
         var output = ""
         func publish(_ part: Wire.Part) async {
-            if !part.piece.isEmpty || !part.thought.isEmpty || part.searching != nil || !part.sources.isEmpty {
+            if !part.piece.isEmpty || !part.thought.isEmpty || part.searching != nil ||
+                !part.sources.isEmpty || part.drawing != nil || !part.images.isEmpty {
                 await update(part)
             }
         }
@@ -57,7 +58,7 @@ enum Client {
         if reader.cutShort {
             throw AppError("连接提前结束，可重新生成。")
         }
-        guard !output.trimmed.isEmpty else { throw AppError("没有收到文字，请检查接口协议，或关闭流式输出再试。") }
+        guard reader.hasImages || !output.trimmed.isEmpty else { throw AppError("没有收到可显示的文字或图片，请检查接口协议、图片大小或流式输出设置。") }
         return output
     }
 }

@@ -5,3 +5,12 @@ infoPath: Info.plist
 iconPath: Resources/AppIcon.png
 resources:
   - Resources/PrivacyInfo.xcprivacy
+  - Resources/chart.min.js
+  - Resources/dompurify.min.js
+  - Resources/echarts.min.js
+  - Resources/katex.css
+  - Resources/katex.min.js
+  - Resources/marked.min.js
+  - Resources/mermaid.min.js
+  - Resources/VisualNotices.txt
+  - Resources/VisualRender.js

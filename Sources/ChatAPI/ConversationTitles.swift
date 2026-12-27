@@ -5,6 +5,7 @@ enum ConversationTitle {
         try Task.checkCancellation()
         var titleModel = profile
         titleModel.webSearch = false
+        titleModel.imageGeneration = false
         titleModel.reasoningSummary = false
         titleModel.effort = .standard
         titleModel.useTemperature = false

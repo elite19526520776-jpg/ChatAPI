@@ -6,6 +6,11 @@ enum AnswerBlock: Equatable {
     case table([[String]])
     case code(String,String)
     case divider
+    case visual(VisualSpec)
+    case preparing(VisualSpec.Kind)
+    case picture(String,String)
+    case loadingPicture
+    case quote(String)
 
     static func parse(_ text: String, live: Bool) -> [AnswerBlock] {
         let lines = text.replacingOccurrences(of:"\r\n",with:"\n").components(separatedBy:"\n")
@@ -14,7 +19,7 @@ enum AnswerBlock: Equatable {
         var i = 0
         func flush() {
             if !plain.isEmpty {
-                blocks.append(.prose(plain.joined(separator:"\n"),0))
+                blocks += paragraphBlocks(plain.joined(separator:"\n"),live:live && i >= lines.count)
                 plain.removeAll(keepingCapacity:true)
             }
         }
@@ -25,13 +30,38 @@ enum AnswerBlock: Equatable {
                 i += 1
                 continue
             }
-            if line.hasPrefix("\u{60}\u{60}\u{60}") {
+            if line.hasPrefix("<svg") || line.hasPrefix("<html") || line.lowercased().hasPrefix("<!doctype html") {
+                let kind: VisualSpec.Kind = line.hasPrefix("<svg") ? .svg : .html
+                let close = kind == .svg ? "</svg>" : "</html>"
+                if let end = lines[i...].firstIndex(where:{ $0.trimmed.lowercased().hasSuffix(close) }) {
+                    flush()
+                    blocks.append(.visual(VisualSpec(kind:kind,source:lines[i...end].joined(separator:"\n"))))
+                    i = end + 1
+                    continue
+                }
+            }
+            if line == "$$" || line == "\\[" {
+                let close = line == "$$" ? "$$" : "\\]"
+                if let end = lines[(i+1)...].firstIndex(where:{ $0.trimmed == close }) {
+                    flush()
+                    let math = lines[(i+1)..<end].joined(separator:"\n")
+                    blocks.append(.visual(VisualSpec(kind:.latex,source:math)))
+                    i = end + 1
+                    continue
+                }
+            }
+            if line.hasPrefix("\u{60}\u{60}\u{60}") || line.hasPrefix("~~~") {
+                let fence = String(line.prefix(3))
                 flush()
                 let language = String(line.dropFirst(3)).trimmed
                 i += 1
                 let start = i
-                while i < lines.count && !lines[i].trimmed.hasPrefix("\u{60}\u{60}\u{60}") { i += 1 }
-                blocks.append(.code(language,lines[start..<i].joined(separator:"\n")))
+                while i < lines.count && !lines[i].trimmed.hasPrefix(fence) { i += 1 }
+                if live && i == lines.count,let kind = VisualSpec.format(language) {
+                    blocks.append(.preparing(kind))
+                } else {
+                    blocks.append(fenced(language,lines[start..<i].joined(separator:"\n"),closed:i < lines.count))
+                }
                 if i < lines.count { i += 1 }
                 continue
             }
@@ -44,6 +74,7 @@ enum AnswerBlock: Equatable {
                         return rule.count >= 2 && rule.allSatisfy { $0 == "-" }
                     }) {
                     flush()
+                    let start = i
                     var rows = [fields]
                     i += 2
                     while i < lines.count && (lines[i].contains("|") || (live && i == lines.count-1 && !lines[i].isEmpty)) {
@@ -51,14 +82,23 @@ enum AnswerBlock: Equatable {
                         rows.append(Array(row.prefix(fields.count)) + Array(repeating:"",count:max(0,fields.count-row.count)))
                         i += 1
                     }
-                    blocks.append(.table(rows))
+                    if !live && rows.contains(where:{ $0.contains(where:VisualSpec.hasMath) }) {
+                        let raw = lines[start..<i].joined(separator:"\n")
+                        blocks.append(.visual(VisualSpec(kind:.mathTable,source:raw)))
+                    } else {
+                        blocks.append(.table(rows))
+                    }
                     continue
                 }
             }
             let level = line.prefix(while:{ $0 == "#" }).count
             if level > 0 && level < 7 && line.dropFirst(level).first == " " {
                 flush()
-                blocks.append(.prose(String(line.dropFirst(level+1)),level))
+                if (!live || i+1 < lines.count) && VisualSpec.hasMath(line) {
+                    blocks.append(.visual(VisualSpec(kind:.mathText,source:line)))
+                } else {
+                    blocks.append(.prose(String(line.dropFirst(level+1)),level))
+                }
             } else if line == "---" || line == "***" {
                 flush(); blocks.append(.divider)
             } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
@@ -98,6 +138,7 @@ struct LiveDocument {
     private var paragraph = ""
     private var line = ""
     private var language: String?
+    private var fence = ""
     private var code = ""
 
     private mutating func commitParagraph() {
@@ -113,14 +154,16 @@ struct LiveDocument {
                 continue
             }
             let trimmed = line.trimmed
-            if trimmed.hasPrefix("\u{60}\u{60}\u{60}") {
+            let starts = trimmed.hasPrefix("\u{60}\u{60}\u{60}") || trimmed.hasPrefix("~~~")
+            if language == nil ? starts : trimmed.hasPrefix(fence) {
                 if let language {
                     if code.last == "\n" { code.removeLast() }
-                    fixed.append(.code(language,code))
+                    fixed.append(.fenced(language,code,closed:true))
                     self.language = nil
                     code = ""
                 } else {
                     commitParagraph()
+                    fence = String(trimmed.prefix(3))
                     language = String(trimmed.dropFirst(3))
                 }
             } else if language != nil {
@@ -134,7 +177,8 @@ struct LiveDocument {
         }
         // Completed code lines need no further Markdown scanning on each frame.
         if let language {
-            let closing = line.trimmed.hasPrefix("\u{60}\u{60}\u{60}")
+            if let kind = VisualSpec.format(language) { return fixed + [.preparing(kind)] }
+            let closing = line.trimmed.hasPrefix(fence)
             return fixed + [.code(language,closing ? code : code + line)]
         }
         return fixed + AnswerBlock.parse(paragraph + line,live:true)
@@ -220,6 +264,20 @@ private struct AnswerSection: View, Equatable {
             InlineAnswer(value:text,trail:trail)
                 .font(level == 0 ? .system(size:17) : .system(size:level == 1 ? 21 : 19,weight:.semibold))
                 .lineSpacing(6)
+        case let .visual(spec):
+            VisualCard(spec:spec).id(spec)
+        case let .picture(source,caption):
+            AnswerPicture(source:.link(source),caption:caption).id(source)
+        case .loadingPicture:
+            ShimmerLabel(title:"正在接收图片").frame(minHeight:76)
+        case let .preparing(kind):
+            HStack(spacing:10) {
+                Image(systemName:kind.symbol).foregroundStyle(.teal)
+                ShimmerLabel(title:"正在绘制" + kind.title)
+            }.frame(maxWidth:.infinity,minHeight:76,alignment:.leading)
+        case let .quote(text):
+            InlineAnswer(value:text).lineSpacing(5).foregroundStyle(.secondary).padding(.leading,14)
+                .overlay(alignment:.leading) { Capsule().fill(.teal.opacity(0.5)).frame(width:3) }
         case let .code(language,code):
             VStack(alignment:.leading,spacing:11) {
                 HStack {
@@ -290,7 +348,8 @@ private struct AnswerTableRow: View, Equatable {
         let tail = trail.isEmpty ? nil : cells.lastIndex(where:{ !$0.isEmpty })
         HStack(alignment:.top,spacing:columns.gap) {
             ForEach(cells.indices,id:\.self) { index in
-                InlineAnswer(value:cells[index],trail:index == tail ? trail : [])
+                let text = cells[index].replacingOccurrences(of:#"(?i)<br\s*/?>"#,with:"\n",options:.regularExpression)
+                InlineAnswer(value:text,trail:index == tail ? trail : [])
                     .equatable()
                     .font(.subheadline.weight(isHeader ? .semibold : .regular))
                     .lineLimit(nil)

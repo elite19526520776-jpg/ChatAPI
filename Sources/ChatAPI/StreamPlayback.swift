@@ -6,6 +6,8 @@ struct LiveFrame {
     var thought = ""
     var seconds: Int?
     var searching = false
+    var drawing = false
+    var images: [Data] = []
     var searchLabel = "正在搜索网页"
     var blocks: [AnswerBlock] = []
     var trail: [Int] = []
@@ -66,6 +68,11 @@ final class StreamPlayback: ObservableObject {
 
     func receive(_ packet: Wire.Part) {
         dirty = true
+        if let drawing = packet.drawing { frame.drawing = drawing }
+        for data in packet.images where !frame.images.contains(data) && frame.images.count < 4 {
+            frame.images.append(data)
+            frame.drawing = false
+        }
         if let active = packet.searching {
             searching = active
             considering = !active
@@ -180,6 +187,7 @@ final class StreamPlayback: ObservableObject {
             completed.thinkingSeconds = time
         }
         completed.sources = sources.isEmpty ? nil : sources
+        completed.generatedImages = frame.images.isEmpty ? nil : frame.images
         return completed
     }
 

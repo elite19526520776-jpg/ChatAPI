@@ -47,7 +47,7 @@ enum SearchMode: String, Codable, CaseIterable, Identifiable {
 }
 
 enum Effort: String, CaseIterable, Codable, Identifiable {
-    case standard = "", low, medium, high
+    case standard = "", low, medium, high, xhigh, max
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -55,6 +55,8 @@ enum Effort: String, CaseIterable, Codable, Identifiable {
         case .low: return "低"
         case .medium: return "中"
         case .high: return "高"
+        case .xhigh: return "极高"
+        case .max: return "最高"
         }
     }
 }
@@ -69,7 +71,30 @@ struct Profile: Identifiable, Codable, Equatable {
     var stream = true
     var webSearch: Bool?
     var reasoningSummary: Bool?
+    var imageGeneration: Bool?
+    var visualGuidance: Bool?
     var prompt = ""
+    static let astra = "gpt-6.3-astra"
+    var isAstra: Bool {
+        guard let name = model.trimmed.lowercased().split(separator:"/").last?.split(separator:":").first else { return false }
+        return name == Self.astra || name.hasPrefix(Self.astra + "-") || name == "gpt6.3astra"
+    }
+    var efforts: [Effort] {
+        var values: [Effort] = [.standard,.low,.medium,.high]
+        if isAstra && style != .messages {
+            values.append(.xhigh)
+            if style == .responses { values.append(.max) }
+        }
+        return values
+    }
+    var visualEnabled: Bool { visualGuidance ?? isAstra }
+    var visualPrompt: String {
+        guard visualEnabled else { return "" }
+        return """
+        如用户需要可视化，直接在回答中提供可渲染内容。对比用 Markdown 表格，数学公式用 $...$ 或独立行的 $$...$$。
+        流程、时序和思维导图用 mermaid 代码块，数据图用 echarts 代码块，内容为严格 JSON 对象，含 series、适用的坐标轴和单位，避免函数与外部资源。矢量示意图可用独立 svg 代码块，写明 viewBox。每个代码块单独闭合，图前后简述要点，不编造数据。用户指定格式时遵循用户要求。
+        """
+    }
     var useTemperature = false
     var temperature = 0.7
     var maxTokens = 4096
@@ -101,6 +126,7 @@ struct Profile: Identifiable, Codable, Equatable {
         ("硅基流动", "https://api.siliconflow.cn/v1", "", .chat),
         ("阿里云百炼", "https://dashscope.aliyuncs.com/compatible-mode/v1", "", .chat),
         ("OpenRouter", "https://openrouter.ai/api/v1", "", .chat),
+        ("GPT-6.3 Astra", "https://api.openai.com/v1", Profile.astra, .responses),
         ("OpenAI", "https://api.openai.com/v1", "", .responses),
         ("Anthropic", "https://api.anthropic.com/v1", "", .messages),
         ("自定义", "", "", .chat)
@@ -138,6 +164,8 @@ struct Turn: Identifiable, Codable, Equatable {
     var searchEngine: String?
     var searchFailed: Bool?
     var skippedSearch: Bool?
+    // Output-only media. Never serialize it as a user upload or title prompt.
+    var generatedImages: [Data]?
     // A receipt only references the local memory. It never contains a second copy.
     var memoryID: UUID?
     var memoryDate: Date?

@@ -21,19 +21,24 @@ struct ReplyContent: View {
         let source = live ? frame.text : turn.text
         let thought = live ? frame.thought : (turn.thought ?? "")
         let time = live ? frame.seconds : turn.thinkingSeconds
-        let starting = live && source.isEmpty
+        let images = live ? frame.images : (turn.generatedImages ?? [])
+        let starting = live && source.isEmpty && images.isEmpty && !frame.drawing
         VStack(alignment:.leading,spacing:15) {
             if starting || !thought.isEmpty || (time ?? 0) >= 5 {
                 ThinkingRow(thought:thought,seconds:time,waiting:starting,
                             searching:frame.searching,searchLabel:frame.searchLabel,expanded:$expanded)
                     .transition(.opacity)
             }
+            if live && frame.drawing { ShimmerLabel(title:"正在生成图片") }
             if !source.isEmpty {
                 RichReply(source:source,liveBlocks:live ? frame.blocks : nil,trail:frame.trail)
                     .equatable().transition(.opacity)
-                if live && frame.waiting {
+                if live && frame.waiting && !frame.drawing {
                     ShimmerLabel(title:frame.searching ? frame.searchLabel : "正在思考",web:frame.searching)
                 }
+            }
+            ForEach(images.indices,id:\.self) { index in
+                AnswerPicture(source:.bytes(images[index]),caption:"生成图片 \(index + 1)")
             }
         }
         .frame(maxWidth:.infinity,alignment:.leading)

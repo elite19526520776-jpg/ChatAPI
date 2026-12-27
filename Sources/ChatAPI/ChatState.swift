@@ -304,7 +304,8 @@ final class ChatState: ObservableObject {
         jobID = tag
         playback.begin(smooth:config.stream)
         running = true
-        let persona = library.instructions(for:chat,temporary:temporary)
+        let persona = [library.instructions(for:chat,temporary:temporary),config.visualPrompt]
+            .filter { !$0.isEmpty }.joined(separator:"\n\n")
         let index = chat.turns.count
         chat.turns.append(Turn(user:false,text:"",model:config.label,searchedWeb:false,
                                skippedSearch:withoutWeb || previous?.skippedSearch == true))

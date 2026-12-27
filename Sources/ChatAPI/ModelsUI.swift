@@ -106,6 +106,9 @@ struct ModelEditor: View {
                             profile.effort = .standard
                             profile.webSearch = nil
                             profile.reasoningSummary = nil
+                            profile.imageGeneration = nil
+                            profile.visualGuidance = nil
+                            profile.useTemperature = false
                             secret = ""
                             notice = ""
                             ids = []
@@ -115,7 +118,7 @@ struct ModelEditor: View {
                     HStack {
                         Text("服务商预设").foregroundStyle(.primary)
                         Spacer()
-                        Text(Profile.examples.first(where:{ $0.1 == profile.root.trimmed })?.0 ?? "自定义")
+                        Text(Profile.examples.first(where:{ $0.1 == profile.root.trimmed && ($0.2 != Profile.astra || profile.isAstra) })?.0 ?? "自定义")
                         Image(systemName:"chevron.up.chevron.down").font(.caption)
                     }
                 }
@@ -139,6 +142,15 @@ struct ModelEditor: View {
                         .autocorrectionDisabled().focused($focus)
                     Button("拉取列表") { run(test:false) }.buttonStyle(.borderless).disabled(working || !loaded)
                 }
+                if !profile.isAstra && profile.style != .messages {
+                    Button("在当前接口使用 GPT-6.3 Astra") {
+                        profile.model = Profile.astra
+                        profile.alias = ""
+                        profile.effort = .standard
+                        profile.useTemperature = false
+                        profile.visualGuidance = true
+                    }.buttonStyle(.borderless)
+                }
                 TextField("显示名称（可选）",text:$profile.alias).focused($focus)
                 Toggle("流式输出",isOn:$profile.stream)
                 if profile.style == .responses {
@@ -149,10 +161,20 @@ struct ModelEditor: View {
                 }
                 if profile.style != .messages {
                     Picker("推理强度",selection:$profile.effort) {
-                        ForEach(Effort.allCases) { Text($0.title).tag($0) }
+                        ForEach(profile.efforts) { Text($0.title).tag($0) }
                     }
                 } else {
                     Stepper("最大输出 \(profile.maxTokens) tokens",value:$profile.maxTokens,in:256...16384,step:256)
+                }
+            }
+            Section("图文回答") {
+                Toggle("引导模型输出可视化内容",isOn:Binding(get:{ profile.visualEnabled },set:{ profile.visualGuidance = $0 }))
+                Text("适合对比、趋势、公式和流程说明。会附加简短的格式提示，已有回答始终可以预览。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if profile.style == .responses {
+                    Toggle("允许模型调用图片生成工具",isOn:Binding(get:{ profile.imageGeneration == true },set:{ profile.imageGeneration = $0 }))
+                    Text("需要服务商支持 image_generation，调用可能额外计费。图片保存在本机普通对话中。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section {
@@ -200,6 +222,12 @@ struct ModelEditor: View {
                 if old.trimmed != new.trimmed && loaded {
                     secret = ""; ids = []; notice = ""
                 }
+            }
+            .onChange(of:profile.efforts) { _,options in
+                if !options.contains(profile.effort) { profile.effort = .standard }
+            }
+            .onChange(of:profile.style) { _,style in
+                if style != .responses { profile.imageGeneration = nil }
             }
             .onChange(of:profile) { _,_ in if !working && loaded { notice = "" } }
             .onChange(of:secret) { _,_ in if !working && loaded { notice = "" } }
@@ -249,6 +277,7 @@ struct ModelEditor: View {
                     var config = snapshot
                     config.prompt = ""
                     config.webSearch = false
+                    config.imageGeneration = false
                     _ = try await Client.answer(config,key:key,turns:[Turn(user:true,text:"只回复 OK")],persona:"") { _ in }
                     guard !Task.isCancelled, profile == snapshot, key == secret else { return }
                     success = true; notice = "模型已返回文字，连接成功。"

@@ -62,7 +62,10 @@ enum Wire {
             if config.effort != .standard { reasoning["effort"] = config.effort.rawValue }
             if config.reasoningSummary == true { reasoning["summary"] = "auto" }
             if !reasoning.isEmpty { body["reasoning"] = reasoning }
-            if config.webSearch == true { body["tools"] = [["type":"web_search"]] }
+            var tools: [[String:String]] = []
+            if config.webSearch == true { tools.append(["type":"web_search"]) }
+            if config.imageGeneration == true { tools.append(["type":"image_generation"]) }
+            if !tools.isEmpty { body["tools"] = tools }
         case .messages:
             body["messages"] = messages
             body["max_tokens"] = config.maxTokens
@@ -101,17 +104,68 @@ enum Wire {
         var newMessage = false
         var searching: Bool?
         var sources: [Citation] = []
+        var images: [Data] = []
+        var drawing: Bool?
+        var outputIndex: Int?
+        var contentIndex = 0
+        var finalText = false
+        var messageParts: [String]?
     }
 
-    static func content(_ blocks: [Object]) -> Part {
+    private static func image(_ block: Object,into result: inout Part) {
+        let source = block["source"] as? Object
+        let link = block["image_url"] as? Object
+        let encoded = (block["result"] ?? block["b64_json"] ?? source?["data"] ?? block["data"]) as? String
+        guard let raw = encoded ?? (link?["url"] ?? block["image_url"] ?? block["url"]) as? String else { return }
+        if raw.hasPrefix("https://"),raw.utf8.count <= 4096,
+           let url = URL(string:raw),url.host != nil,url.user == nil,url.password == nil {
+            result.piece += "\n\n![图片](<" + url.absoluteString + ">)\n\n"
+            return
+        }
+        let value = raw.hasPrefix("data:image/") ? String(raw.drop(while:{ $0 != "," }).dropFirst()) : raw
+        guard value.utf8.count <= 12 * 1024 * 1024,
+              let data = Data(base64Encoded:value), !data.isEmpty, result.images.count < 4 else { return }
+        result.images.append(data)
+    }
+
+    // Some compatible APIs return a typed visual block instead of Markdown.
+    // Normalize it into the same document used for streaming and history.
+    private static func visual(_ block: Object,kind: String) -> String {
+        let payload = block["text"] ?? block["code"] ?? block["content"] ?? block[kind] ?? block["config"]
+        let text: String
+        if let literal = payload as? String { text = literal }
+        else if let raw = block["data"] as? String,payload == nil { text = raw }
+        else {
+            let object: Any = payload ?? block["data"] ?? block
+            guard JSONSerialization.isValidJSONObject(object),
+                  let json = try? JSONSerialization.data(withJSONObject:object,options:[.sortedKeys]) else { return "" }
+            text = String(decoding:json,as:UTF8.self)
+        }
+        guard !text.trimmed.isEmpty else { return "" }
+        let fence = text.contains("~~~") ? "\u{60}\u{60}\u{60}" : "~~~"
+        return "\n\n" + fence + kind + "\n" + text + "\n" + fence + "\n\n"
+    }
+
+    static func content(_ blocks: [Object],depth: Int = 0) -> Part {
         var result = Part()
+        guard depth < 6 else { return result }
         for block in blocks {
             switch block["type"] as? String {
             case "thinking", "reasoning", "reasoning_text", "summary_text":
                 result.thought += extractText(block["summary"] ?? block["thinking"] ?? block["text"] ?? block["content"])
             case "redacted_thinking": continue
+            case "chart","echarts","chartjs","mermaid","svg","html","latex","math":
+                if let kind = block["type"] as? String { result.piece += visual(block,kind:kind) }
+            case "image_generation_call", "image", "image_url", "output_image":
+                image(block,into:&result)
+            case "code_interpreter_call":
+                for item in block["outputs"] as? [Object] ?? [] where item["type"] as? String == "image" {
+                    image(item,into:&result)
+                }
             case "message":
-                let value = extractText(block["content"] ?? block["text"] ?? block["refusal"])
+                let nested = (block["content"] as? [Object]).map { content($0,depth:depth+1) }
+                let value = nested?.piece ?? extractText(block["content"] ?? block["text"] ?? block["refusal"])
+                if let nested { result.images += nested.images.prefix(4 - result.images.count) }
                 if !value.isEmpty && !result.piece.isEmpty { result.piece += "\n\n" }
                 result.piece += value
             default: result.piece += extractText(block["content"] ?? block["text"] ?? block["refusal"])
@@ -159,25 +213,64 @@ enum Wire {
         if let choice = (dict["choices"] as? [Object])?.first {
             let part = (choice["delta"] ?? choice["message"]) as? Object
             let raw = part?["content"] ?? part?["refusal"]
-            var result = (raw as? [Object]).map(content) ?? Part(piece:extractText(raw))
+            var result = (raw as? [Object]).map { content($0) } ?? Part(piece:extractText(raw))
             for key in ["reasoning_content","reasoning","reasoning_summary","thinking"] where result.thought.isEmpty {
                 result.thought = extractText(part?[key])
+            }
+            if let images = part?["images"] as? [Object] {
+                for item in images.prefix(4) { image(item,into:&result) }
             }
             result.done = choice["finish_reason"] is String || choice["message"] != nil
             result.snapshot = choice["message"] != nil
             return result
         }
+        let index = dict["output_index"] as? Int ?? 0
+        let partIndex = dict["content_index"] as? Int ?? 0
         switch type {
+        case "response.image_generation_call.in_progress", "response.image_generation_call.generating":
+            return Part(drawing:true)
         case "response.output_item.added", "response.output_item.done":
             let item = dict["item"] as? Object
             let added = type == "response.output_item.added"
+            if let item, item["type"] as? String == "image_generation_call" {
+                var result = added ? Part() : content([item])
+                result.drawing = added
+                return result
+            }
             if item?["type"] as? String == "web_search_call" { return Part(searching:added) }
-            return Part(newMessage:added && (item?["type"] as? String) == "message")
+            guard let item else { return Part() }
+            if !added,let kind = item["type"] as? String,
+               ["code_interpreter_call","image","image_url","output_image","chart","echarts","chartjs","mermaid","svg","html","latex","math"].contains(kind) {
+                return content([item])
+            }
+            guard item["type"] as? String == "message" else { return Part() }
+            if added { return Part(newMessage:true) }
+            // Some compatible gateways send only output_item.done, without deltas.
+            var result = Part(outputIndex:index,finalText:true)
+            if let blocks = item["content"] as? [Object] {
+                var parts = [String]()
+                for block in blocks {
+                    let parsed = content([block])
+                    parts.append(parsed.piece)
+                    result.images += parsed.images.prefix(4 - result.images.count)
+                }
+                result.messageParts = parts
+            } else { result.piece = content([item]).piece }
+            return result
         case "response.web_search_call.in_progress", "response.web_search_call.searching":
             return Part(searching:true)
         case "response.web_search_call.completed": return Part(searching:false)
         case "response.output_text.delta", "response.refusal.delta":
-            return Part(piece:dict["delta"] as? String ?? "")
+            return Part(piece:dict["delta"] as? String ?? "",outputIndex:index,contentIndex:partIndex)
+        case "response.output_text.done", "response.refusal.done":
+            return Part(piece:(dict["text"] ?? dict["refusal"]) as? String ?? "",outputIndex:index,contentIndex:partIndex,finalText:true)
+        case "response.content_part.done":
+            guard let block = dict["part"] as? Object else { return Part() }
+            var result = content([block])
+            result.outputIndex = index
+            result.contentIndex = partIndex
+            result.finalText = true
+            return result
         case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
             return Part(thought:dict["delta"] as? String ?? "")
         case "response.reasoning_summary_text.done":
@@ -228,6 +321,12 @@ struct EventReader {
     private var count = 0
     private var hasThought = false
     private var hasText = false
+    private var partialText: [Int:[Int:String]] = [:]
+    private var lastOutput: Int?
+    private var accumulated = ""
+    private var images: [Data] = []
+    private var drawing: Bool?
+    private(set) var hasImages = false
     private var separateMessage = false
     private var thought = ""
     private var search: Bool?
@@ -242,8 +341,22 @@ struct EventReader {
     }
 
     mutating func packet(_ text: String) -> Wire.Part {
-        defer { search = nil; citations = [] }
-        return Wire.Part(piece:text,thought:takeThought(),done:done,searching:search,sources:citations)
+        defer { search = nil; citations = []; images = []; drawing = nil }
+        return Wire.Part(piece:text,thought:takeThought(),done:done,searching:search,sources:citations,
+                         images:images,drawing:drawing)
+    }
+
+    private mutating func appendPart(_ text: String,output: Int,index: Int,final: Bool) -> String {
+        if final {
+            // text.done, content_part.done and output_item.done may all repeat
+            // the same content. Only publish a suffix missing from the stream.
+            let prior = partialText[output]?[index] ?? ""
+            guard text.hasPrefix(prior),text != prior else { return "" }
+            partialText[output,default:[:]][index] = text
+            return String(text.dropFirst(prior.count))
+        }
+        partialText[output,default:[:]][index,default:""] += text
+        return text
     }
 
     private mutating func consume(_ event: Wire.Part) -> String {
@@ -257,7 +370,33 @@ struct EventReader {
             thought += event.thought
             hasThought = true
         }
-        let raw = event.snapshot && hasText ? "" : event.piece
+        if let value = event.drawing { drawing = value }
+        if !event.images.isEmpty {
+            hasImages = true
+            images += event.images
+        }
+        var raw = event.piece
+        if let output = event.outputIndex {
+            if let parts = event.messageParts {
+                raw = ""
+                for (i,part) in parts.enumerated() {
+                    raw += appendPart(part,output:output,index:i,final:true)
+                }
+            } else {
+                raw = appendPart(raw,output:output,index:event.contentIndex,final:event.finalText)
+            }
+            if !raw.isEmpty {
+                if let lastOutput,lastOutput != output,hasText { separateMessage = true }
+                lastOutput = output
+            }
+        }
+        if event.snapshot && !accumulated.isEmpty {
+            // Some gateways send the final code fence only in the final snapshot.
+            raw = raw.hasPrefix(accumulated) ? String(raw.dropFirst(accumulated.count)) : ""
+            if !raw.isEmpty { separateMessage = false }
+        }
+        if separateMessage && !raw.isEmpty { accumulated += "\n\n" }
+        accumulated += raw
         let split = markup.append(raw,end:done)
         thought += split.thought
         hasThought = hasThought || !split.thought.isEmpty
@@ -272,7 +411,7 @@ struct EventReader {
     mutating func read(_ line: String) throws -> String {
         if done { return "" }
         count += line.utf8.count + 1
-        guard count <= 12 * 1024 * 1024 else { throw AppError("回复过长，请缩短请求。") }
+        guard count <= 32 * 1024 * 1024 else { throw AppError("回复过长，请缩短请求。") }
         if line.hasPrefix("data:") {
             streaming = true
             let event = String(line.dropFirst(5)).trimmed

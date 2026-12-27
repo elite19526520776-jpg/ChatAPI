@@ -160,6 +160,7 @@ struct Transcript: View {
                                 nearEnd = close
                             }
                     }
+                    .environment(\.replyViewportHeight,frame.size.height)
                     .environment(\.replyContentWidth,max(0,frame.size.width - 2 * gutter))
                     .padding(.horizontal,gutter)
                 }
@@ -173,6 +174,11 @@ struct Transcript: View {
                 }
                 .onChange(of:state.destination) { _,id in
                     if id != nil { position(proxy,latest:latest) }
+                }
+                .onPreferenceChange(PreviewMeasurements.self) { _ in
+                    // WebKit and ImageIO finish after the initial scroll. Keep the
+                    // chosen anchor only until a manual scroll takes ownership.
+                    if let anchor,!dragging { scroll(proxy,to:anchor) }
                 }
                 .onChange(of:frame.size) { _,_ in
                     // Keyboard dismissal can change the viewport after send.
@@ -337,6 +343,9 @@ private struct Reply: View {
             }
             if !streaming,let sources = turn.sources,!sources.isEmpty {
                 SourceLinks(sources:sources,engine:turn.searchEngine).buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            if !streaming && turn.text.isEmpty && turn.generatedImages?.isEmpty == false && isLast {
+                Button("重新生成") { state.send(again:true) }.font(.subheadline)
             }
             if !streaming && !turn.text.isEmpty {
                 HStack(spacing:2) {
