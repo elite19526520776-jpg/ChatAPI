@@ -227,6 +227,7 @@ struct Turn: Identifiable, Codable, Equatable {
     var searchFailed: Bool?
     var skippedSearch: Bool?
     // Output-only media. Never serialize it as a user upload or title prompt.
+    var mediaWarning: String?
     var generatedImages: [Data]?
     var outputFiles: [ReplyFile]?
     var agentRun: AgentRun?
@@ -307,6 +308,7 @@ struct Library: Codable {
     var clearGlass: Bool?
     var autoTitle: Bool?
     var autoPreviewFiles: Bool?
+    var media: MediaSettings?
     var defaultSearch: SearchMode?
     var preferredSearch: SearchMode { defaultSearch ?? .automatic }
     var personalization: Personalization?

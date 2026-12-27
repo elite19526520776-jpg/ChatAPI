@@ -83,6 +83,9 @@ struct Composer: View {
                     }
                     Button { state.show(.models) } label: { Label("模型管理",systemImage:"cpu") }
                     if !state.writingMemory {
+                        Button { state.show(.media) } label: { Label("生成接口",systemImage:"photo.on.rectangle.angled") }
+                    }
+                    if !state.writingMemory {
                         Menu {
                             Picker("当前聊天的联网方式",selection:$state.searchMode) {
                                 ForEach(SearchMode.allCases) { item in

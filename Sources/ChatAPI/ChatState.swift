@@ -2,7 +2,7 @@ import SwiftUI
 import LocalAuthentication
 
 enum Panel: String, Identifiable {
-    case models, settings, skills, projects, project, files, find, search, archive, voice, folder, personalize, memories, web, addMemory
+    case models, settings, media, skills, projects, project, files, find, search, archive, voice, folder, personalize, memories, web, addMemory
     var id: String { rawValue }
 }
 
@@ -319,11 +319,14 @@ final class ChatState: ObservableObject {
 
     func stop() {
         jobID = nil
+        let submittedMedia = mediaSubmitted
+        mediaSubmitted = false
+        if let pending = mediaApproval { answerMedia(pending.id,prompt:nil) }
         job?.cancel()
         job = nil
         if running, let index = chat.turns.indices.last, !chat.turns[index].user {
             chat.turns[index] = playback.finish(chat.turns[index])
-            chat.turns[index].note = "已停止生成"
+            chat.turns[index].note = submittedMedia ? "已停止等待，服务商的任务可能仍在运行。" : "已停止生成"
             record()
         }
         running = false
@@ -442,12 +445,91 @@ final class ChatState: ObservableObject {
         }
     }
 
-    private func generate(mode: SearchMode,config: Profile,key: String,context: [Turn],
+    @Published private(set) var mediaApproval: MediaProposal?
+    private var mediaWaiter: CheckedContinuation<String?,Never>?
+    private var mediaSubmitted = false
+
+    func answerMedia(_ id: UUID,prompt: String?) {
+        guard mediaApproval?.id == id else { return }
+        let waiter = mediaWaiter
+        mediaApproval = nil
+        mediaWaiter = nil
+        waiter?.resume(returning:prompt)
+    }
+
+    private func generateMedia(settings: MediaSettings,config: Profile,key: String,context: [Turn],
+                               tag: UUID,index: Int) async throws -> String? {
+        playback.plan("主模型正在选择生成工具")
+        let proposal: MediaProposal?
+        do {
+            proposal = try await MediaClient.route(config,key:key,settings:settings,turns:context)
+        } catch {
+            try Task.checkCancellation()
+            guard jobID == tag else { throw CancellationError() }
+            playback.begin(smooth:config.stream)
+            chat.turns[index].mediaWarning = "生成工具判断失败，已继续普通对话。请检查主模型或切换到 JSON 兼容模式。"
+            return nil
+        }
+        guard jobID == tag else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard let proposal else {
+            playback.begin(smooth:config.stream)
+            return nil
+        }
+        let service = settings[proposal.kind]
+        guard library.media == settings else { throw AppError("生成接口已变更，请重新发起。") }
+        playback.plan("等待确认")
+        let approved: String? = await withCheckedContinuation { continuation in
+            mediaWaiter = continuation
+            mediaApproval = proposal
+        }
+        guard jobID == tag else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard let prompt = approved else { throw AppError("已取消生成，未提交到生成服务。") }
+        guard library.media == settings else { throw AppError("生成接口已变更，请重新发起。") }
+        let bytes = service.auth == .none ? nil : try KeyStore.get(proposal.kind.keyAccount)
+        let secret = bytes.map { String(decoding:$0,as:UTF8.self) } ?? ""
+        let result: GeneratedMedia
+        mediaSubmitted = true
+        defer { if jobID == tag { mediaSubmitted = false } }
+        do {
+            result = try await MediaClient.generate(proposal.kind,service:service,key:secret,prompt:prompt) { [weak self] text in
+                guard let self, self.jobID == tag else { return }
+                self.playback.plan(text)
+            }
+        } catch let error as AppError { throw error }
+        catch {
+            try Task.checkCancellation()
+            throw AppError("生成或取回媒体失败。请先查看服务商的任务记录，避免重复计费。")
+        }
+        guard jobID == tag else { throw CancellationError() }
+        try Task.checkCancellation()
+        switch result {
+        case .image(let data):
+            playback.receive(Wire.Part(images:[data]))
+            return "图片已生成。"
+        case .video(let file):
+            playback.receive(Wire.Part(files:[file]))
+            return "视频已生成，轻点文件即可预览或分享。"
+        }
+    }
+
+    private func generate(mode: SearchMode,config original: Profile,key: String,context: [Turn],
                           persona: String,question: String,tag: UUID,index: Int) async throws -> String {
         let receive: @MainActor (Wire.Part) -> Void = { [weak self] packet in
             guard let self,self.jobID == tag else { return }
             self.playback.receive(packet)
         }
+        var config = original
+        if let settings = library.media, !settings.enabled.isEmpty, panel != .voice {
+            if settings.image.enabled { config.imageGeneration = false }
+            if !question.isEmpty && question.utf8.count <= 16000 && mode != .always {
+                if let result = try await generateMedia(settings:settings,config:config,key:key,context:context,tag:tag,index:index) {
+                    return result
+                }
+            }
+        }
+        guard jobID == tag else { throw CancellationError() }
         let extended = chat.turns[index].agentRun != nil
         if mode != .always {
             let decide = mode == .automatic && config.webSearch != true && !question.isEmpty

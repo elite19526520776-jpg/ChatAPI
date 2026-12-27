@@ -8,6 +8,7 @@ struct Sheets: View {
             Group {
                 switch panel {
                 case .models: ModelsList()
+                case .media: MediaSettingsView()
                 case .settings: Preferences()
                 case .personalize: PersonalizationScreen(state.library.preferences)
                 case .memories: MemoriesScreen()
@@ -88,6 +89,7 @@ struct Preferences: View {
                 NavigationLink { ModelsList() } label: {
                     Label("模型管理",systemImage:"cpu")
                 }
+                NavigationLink { MediaSettingsView() } label: { Label("生成接口",systemImage:"photo.on.rectangle.angled") }
                 NavigationLink { AgentLibrary(mode:state.chat.agent) } label: { Label("Agent 技能库",systemImage:"square.stack.3d.up") }
                 Picker("外观",selection:$state.library.appearance) {
                     Text("跟随系统").tag(0); Text("浅色").tag(1); Text("深色").tag(2)
@@ -121,7 +123,7 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.6.10")
+                LabeledContent("ChatAPI",value:"1.7.0")
                 Text("ChatAPI 与 ChatGPT 没有任何关系。")
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal:false,vertical:true)

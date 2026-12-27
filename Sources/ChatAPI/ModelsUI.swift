@@ -266,8 +266,8 @@ struct ModelEditor: View {
                     Toggle("允许模型生成文件",isOn:Binding(get:{ profile.fileGeneration == true },set:{ profile.fileGeneration = $0 }))
                     Text("使用服务商的代码解释器制作 PDF、表格、演示文稿等，并从当前接口取回文件。服务商需支持此工具，可能额外计费。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Toggle("允许模型调用图片生成工具",isOn:Binding(get:{ profile.imageGeneration == true },set:{ profile.imageGeneration = $0 }))
-                    Text("需要服务商支持 image_generation，调用可能额外计费。图片保存在本机普通对话中。")
+                    Toggle("服务商内置生图",isOn:Binding(get:{ profile.imageGeneration == true },set:{ profile.imageGeneration = $0 }))
+                    Text("需要服务商支持 image_generation，调用可能额外计费。要使用独立接口，请前往「设置 → 生成接口」。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

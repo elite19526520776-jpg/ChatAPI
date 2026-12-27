@@ -33,6 +33,10 @@ struct ReplyContent: View {
             } else if let run = turn.agentRun {
                 AgentReceipt(run:run)
             }
+            if live { PendingMediaReview() }
+            if let warning = turn.mediaWarning {
+                Label(warning,systemImage:"info.circle").font(.footnote).foregroundStyle(.secondary)
+            }
             if starting || !thought.isEmpty || (time ?? 0) >= 5 {
                 ThinkingRow(thought:thought,seconds:time,waiting:starting,
                             searching:frame.searching,searchLabel:frame.searchLabel,expanded:$expanded)
@@ -180,6 +184,15 @@ struct VoicePlayback: View {
                 .onChange(of:playback.frame.text.utf8.count) { _,_ in proxy.scrollTo("voiceTail",anchor:.bottom) }
                 .frame(maxHeight:180)
             }
+        }
+    }
+}
+
+private struct PendingMediaReview: View {
+    @EnvironmentObject private var state: ChatState
+    var body: some View {
+        if let proposal = state.mediaApproval {
+            MediaApprovalCard(proposal).id(proposal.id)
         }
     }
 }

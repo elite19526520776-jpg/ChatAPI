@@ -10,6 +10,57 @@ import FoundationNetworking
             precondition(value, "Failed: " + title)
             checks += 1
         }
+        // Offline media routing fixtures. These only construct and parse data.
+        do {
+            var settings = MediaSettings()
+            settings.image.enabled = true
+            settings.image.model = "sample-image"
+            settings.image.endpoint = "https://pictures.example.org/v1/images/generations"
+            settings.video.enabled = true
+            settings.video.model = "sample-video"
+            settings.video.endpoint = "https://movies.example.org/v1/videos"
+            let msg = Turn(user:true,text:"生成一段海浪视频")
+            for style in APIStyle.allCases {
+                let model = Profile(root:"https://example.org/v1",model:"chat",style:style)
+                let req = try MediaRouter.request(profile:model,key:"",settings:settings,turns:[msg])
+                let body = try JSONSerialization.jsonObject(with:req.httpBody!) as! Wire.Object
+                check((body["tools"] as? [Wire.Object])?.count == 2 && body["stream"] as? Bool == false,"media routing fixtures")
+                check(!String(decoding:req.httpBody!,as:UTF8.self).contains("movies.example.org"),"private endpoint")
+                let packet: String
+                switch style {
+                case .chat: packet = #"{"choices":[{"message":{"tool_calls":[{"function":{"name":"generate_video","arguments":"{\"prompt\":\"sea\"}"}}]}}]}"#
+                case .responses: packet = #"{"output":[{"type":"function_call","name":"generate_video","arguments":"{\"prompt\":\"sea\"}"}]}"#
+                case .messages: packet = #"{"content":[{"type":"tool_use","name":"generate_video","input":{"prompt":"sea"}}]}"#
+                }
+                let result = try MediaRouter.parse(Data(packet.utf8),style:style,settings:settings)
+                check(result?.kind == .video && result?.prompt == "sea","main model tool selection")
+                var disabled = settings
+                disabled.video.enabled = false
+                check((try? MediaRouter.parse(Data(packet.utf8),style:style,settings:disabled)) == nil,"disabled tool")
+            }
+            settings.routing = .json
+            let reply = Data(#"{"choices":[{"message":{"content":"{\"tool\":\"generate_image\",\"prompt\":\"moon\"}"}}]}"#.utf8)
+            check(try MediaRouter.parse(reply,style:.chat,settings:settings)?.kind == .image,"json compatibility")
+            let img = try settings.image.request(kind:.image,key:"example",prompt:"a quote \"雪\"")
+            check(img.value(forHTTPHeaderField:"Authorization") == "Bearer example","media auth")
+            let vid = try settings.video.request(kind:.video,key:"example",prompt:"rain")
+            check(vid.value(forHTTPHeaderField:"Content-Type")?.contains("multipart/form-data") == true,"video form")
+            check(try settings.video.jobURL("task-2",content:true).path == "/v1/videos/task-2/content","video download")
+            settings.video.statusURL = "https://different.example.org/jobs/{id}"
+            check((try? settings.video.jobURL("task-2",content:false)) == nil,"same origin")
+            check((try? settings.image.jobURL("../x",content:false)) == nil,"invalid identifier")
+            if case .waiting("abc",42) = try MediaResponse.parse(Data(#"{"id":"abc","status":"in_progress","progress":42}"#.utf8),kind:.video) {
+                check(true,"poll video")
+            } else { check(false,"poll video") }
+            if case .ready("abc") = try MediaResponse.parse(Data(#"{"status":"completed"}"#.utf8),kind:.video,job:"abc") {
+                check(true,"video content route")
+            } else { check(false,"video content route") }
+            if case .link(let url) = try MediaResponse.parse(Data(#"{"data":[{"url":"https://cdn.example.org/image.png"}]}"#.utf8),kind:.image) {
+                check(url.host == "cdn.example.org","image url")
+            } else { check(false,"image url") }
+            let old = try JSONDecoder().decode(Library.self,from:JSONEncoder().encode(Library()))
+            check(old.media == nil && MediaSettings().enabled.isEmpty,"migration defaults")
+        }
         var p = Profile(root:"https://example.org/proxy/v1/chat/completions/",model:"my-model")
         let photo = PayloadFile(name:"image.jpg",jpeg:Data([1,2,3]))
         let file = PayloadFile(name:"日志.txt",text:"中文文本")
