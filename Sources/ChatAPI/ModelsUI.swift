@@ -161,7 +161,10 @@ struct ModelEditor: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Picker("普通聊天推理强度",selection:$profile.effort) {
-                    ForEach(profile.efforts) { Text($0.title).tag($0) }
+                    ForEach(Effort.allCases) { Text($0.title).tag($0) }
+                }
+                if !profile.effortGuidance.isEmpty {
+                    Text("当前接口通过提示词引导此档位。").font(.caption).foregroundStyle(.secondary)
                 }
                 if profile.effort == .automatic {
                     Text("每轮额外请求一次当前模型选择思考深度，可能增加用量。实际时间由服务商决定。Agent 可单独设置。")
@@ -195,7 +198,7 @@ struct ModelEditor: View {
                     Text(notice).font(.footnote).foregroundStyle(success ? Color.green : .red)
                 }
             } footer: {
-                Text("列表不可用时，直接填写服务商提供的模型 ID。仅在模型支持时选择推理强度。")
+                Text("列表不可用时，直接填写服务商提供的模型 ID。实际推理能力由服务商决定。")
             }
             Section("高级设置") {
                 Toggle("自定义温度",isOn:$profile.useTemperature)
@@ -229,9 +232,6 @@ struct ModelEditor: View {
                 if old.trimmed != new.trimmed && loaded {
                     secret = ""; ids = []; notice = ""
                 }
-            }
-            .onChange(of:profile.efforts) { _,options in
-                if !options.contains(profile.effort) { profile.effort = .standard }
             }
             .onChange(of:profile.style) { _,style in
                 if style != .responses { profile.imageGeneration = nil; profile.fileGeneration = nil }

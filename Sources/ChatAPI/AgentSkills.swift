@@ -89,10 +89,6 @@ struct AgentMode: Codable, Equatable {
         if selection.contains(skill.id) { selection.removeAll { $0 == skill.id } }
         else if selection.count < 3 { selection.append(skill.id) }
     }
-
-    func preference(for model: Profile) -> Effort {
-        model.efforts.contains(effort) ? effort : .automatic
-    }
 }
 
 // Stored separately from the assistant's text. Only task labels and the
@@ -145,7 +141,7 @@ struct AgentRequest {
         guard mode != nil || model.effort == .automatic else { return nil }
         self.mode = mode
         self.model = model
-        preference = mode?.preference(for:model) ?? model.effort
+        preference = mode?.effort ?? model.effort
         let current = turns.last
         question = String((current?.text ?? "").prefix(1500))
         previous = String((turns.dropLast().last(where:\.user)?.text ?? "").prefix(320))
@@ -228,7 +224,7 @@ struct AgentRequest {
         }
         // Unknown providers at default settings may reject reasoning_effort.
         // In that case the instruction carries the requested depth on its own.
-        let supported = model.style != .messages && (model.isAstra || model.effort.isFixed || preference.isFixed)
+        let supported = model.efforts.contains(effort) && (model.isAstra || model.nativeEffort != nil || preference.isFixed)
         return AgentRun(agent:mode != nil,skillIDs:selected.map(\.id),depth:effort,automaticDepth:preference == .automatic,
                         manualSkills:mode?.pinned.isEmpty == false,localFallback:fallback,usedParameter:supported && effort.isFixed)
     }

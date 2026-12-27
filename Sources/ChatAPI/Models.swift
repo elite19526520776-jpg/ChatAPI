@@ -48,6 +48,23 @@ enum SearchMode: String, Codable, CaseIterable, Identifiable {
 
 enum Effort: String, CaseIterable, Codable, Identifiable {
     case standard = "", automatic = "auto", low, medium, high, xhigh, max
+    static let dial: [Effort] = [.low,.medium,.high,.xhigh,.max]
+
+    static func dialIndex(_ effort: Effort) -> Int {
+        dial.firstIndex(of:effort) ?? dial.count / 2
+    }
+
+    static func dialValue(_ step: Int) -> Effort {
+        let offset = step % dial.count
+        return dial[offset < 0 ? offset + dial.count : offset]
+    }
+
+    static func dialOffset(index: Int,position: CGFloat) -> CGFloat {
+        let cycle = CGFloat(dial.count)
+        let delta = CGFloat(index) - position
+        return delta - (delta / cycle).rounded() * cycle
+    }
+
     var isFixed: Bool { self != .standard && self != .automatic }
     var id: String { rawValue }
     var title: String {
@@ -101,6 +118,23 @@ struct Profile: Identifiable, Codable, Equatable {
         }
         return values
     }
+    // UI levels are independent of the endpoint's supported parameter values.
+    var nativeEffort: Effort? {
+        effort.isFixed && efforts.contains(effort) ? effort : nil
+    }
+
+    var effortGuidance: String {
+        guard effort.isFixed, nativeEffort == nil else { return "" }
+        switch effort {
+        case .low: return "轻度思考。直接处理问题，简洁给出必要结果。"
+        case .medium: return "中等思考。梳理关键条件，核对结论后回答。"
+        case .high: return "高强度思考。认真分析相互依赖的条件，核对结论和边界情况。"
+        case .xhigh: return "极高强度思考。分解复杂约束，检查关键假设、反例与例外情况，验证结论。"
+        case .max: return "最高强度思考。完整核对所有约束，尽可能用独立方法交叉验证，说明仍有的不确定性。"
+        case .standard,.automatic: return ""
+        }
+    }
+
     var visualEnabled: Bool { visualGuidance ?? isAstra }
     var visualPrompt: String {
         guard visualEnabled else { return "" }

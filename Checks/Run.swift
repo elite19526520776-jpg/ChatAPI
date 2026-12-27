@@ -85,17 +85,36 @@ import FoundationNetworking
             let levels = astra.efforts.filter(\.isFixed)
             check(levels.map(\.title) == ["轻度","中","高","极高","最高"],"Responses slider labels")
             named.style = .chat
-            check(named.efforts.filter(\.isFixed) == [.low,.medium,.high,.xhigh],"Chat slider stops")
-            check(config.efforts.filter(\.isFixed) == [.low,.medium,.high],"generic slider stops")
+            check(named.efforts.filter(\.isFixed) == [.low,.medium,.high,.xhigh],"Chat native levels")
+            check(config.efforts.filter(\.isFixed) == [.low,.medium,.high],"generic native levels")
             named.style = .messages
-            check(named.efforts.filter(\.isFixed).isEmpty,"Messages omits fixed stops")
+            check(named.efforts.filter(\.isFixed).isEmpty,"Messages omits native efforts")
             var library = Library(models:[astra,config])
             check(library.selected == nil && library.active?.id == astra.id,"default uses first profile")
             library.selected = config.id
             check(library.active?.id == config.id,"explicit profile")
             let mode = AgentMode(selection:["xlsx"],effort:.max)
-            check(mode.preference(for:config) == .automatic && mode.pinned.map(\.id) == ["xlsx"],"fallback keeps skills")
-            check(mode.preference(for:astra) == .max,"compatible profile restores preference")
+            check(mode.effort == .max && mode.pinned.map(\.id) == ["xlsx"],"manual depth keeps skills")
+            check(Effort.dial == levels,"five stable choices")
+            check(Effort.dialValue(-1) == .max && Effort.dialValue(5) == .low,"both seams wrap")
+            check(Effort.dialOffset(index:0,position:4) == 1,"forward shortest step")
+            check(Effort.dialOffset(index:4,position:0) == -1,"reverse shortest step")
+            for step in -15...15 {
+                let index = Effort.dialIndex(Effort.dialValue(step))
+                check(Effort.dialOffset(index:index,position:CGFloat(step)) == 0,"center after full turns")
+            }
+            for style in APIStyle.allCases {
+                var custom = config
+                custom.style = style
+                custom.effort = .max
+                let fixed = AgentRequest(mode:mode,model:custom,turns:[msg])!
+                let chosen = fixed.resolve(nil)
+                check(!fixed.needsDecision && !chosen.usedParameter && chosen.depth == .max,"guided manual agent")
+                let guided = try Wire.request(custom,key:"",turns:[msg])
+                let payload = try JSONSerialization.jsonObject(with:guided.httpBody!) as! Wire.Object
+                check(payload["reasoning_effort"] == nil && payload["reasoning"] == nil,"omit unsupported level")
+                check(!custom.effortGuidance.isEmpty && String(decoding:guided.httpBody!,as:UTF8.self).contains(custom.effortGuidance),"guided plain chat")
+            }
         }
         astra.webSearch = true
         astra.imageGeneration = true

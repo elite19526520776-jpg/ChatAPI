@@ -20,7 +20,7 @@ enum Wire {
         }
         guard let turns else { return req }
         guard !config.model.trimmed.isEmpty else { throw AppError("请先填写模型 ID。") }
-        let system = [config.prompt.trimmed, persona.trimmed].filter { !$0.isEmpty }.joined(separator: "\n")
+        let system = [config.prompt.trimmed, persona.trimmed, config.effortGuidance].filter { !$0.isEmpty }.joined(separator: "\n")
         let style = config.style
         var messages: [Object] = try turns.compactMap { turn in
             guard turn.memoryID == nil else { return nil }
@@ -71,13 +71,13 @@ enum Wire {
         case .chat:
             if !system.isEmpty { messages.insert(["role":"system","content":system], at:0) }
             body["messages"] = messages
-            if config.effort.isFixed { body["reasoning_effort"] = config.effort.rawValue }
+            if let effort = config.nativeEffort { body["reasoning_effort"] = effort.rawValue }
         case .responses:
             body["input"] = messages
             body["store"] = false
             if !system.isEmpty { body["instructions"] = system }
             var reasoning = [String:String]()
-            if config.effort.isFixed { reasoning["effort"] = config.effort.rawValue }
+            if let effort = config.nativeEffort { reasoning["effort"] = effort.rawValue }
             if config.reasoningSummary == true { reasoning["summary"] = "auto" }
             if !reasoning.isEmpty { body["reasoning"] = reasoning }
             var tools: [Object] = []

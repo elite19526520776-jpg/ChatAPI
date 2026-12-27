@@ -1,11 +1,9 @@
 import SwiftUI
 
-// Only the overlay observes the finger's position. Commit once per gesture.
+// The index is intentionally unbounded. Crossing either end of the five
+// choices can then animate by one slot instead of reversing across the rail.
 struct EffortSelector: View {
-    private let modelName: String
-    private let options: [Effort]
-    private let levels: [Effort]
-    private let stops: [Effort]
+    let model: Profile
     let effort: Effort
     let select: (Effort) -> Void
     let showModels: () -> Void
@@ -13,61 +11,58 @@ struct EffortSelector: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.accessibilityReduceTransparency) private var solid
-    @Environment(\.colorSchemeContrast) private var contrast
-    @GestureState private var drag: CGFloat?
-
-    private let blue = Color(red:0.02,green:0.61,blue:0.99)
-    private let thumb: CGFloat = 39
-    private let diameter: CGFloat = 46
-    private let inset: CGFloat = 11
+    @Environment(\.layoutDirection) private var direction
+    @State private var position: CGFloat
+    @State private var origin: CGFloat?
+    @GestureState private var touching = false
+    @ScaledMetric(relativeTo:.caption) private var caption: CGFloat = 12
 
     init(model: Profile,effort: Effort,select: @escaping (Effort) -> Void,
          showModels: @escaping () -> Void,close: @escaping () -> Void) {
-        modelName = model.selectorShortName
-        options = model.efforts
-        levels = options.filter(\.isFixed)
-        // Messages has only two valid choices, default and automatic.
-        stops = levels.isEmpty ? options : levels
+        self.model = model
         self.effort = effort
         self.select = select
         self.showModels = showModels
         self.close = close
+        _position = State(initialValue:CGFloat(Effort.dialIndex(effort)))
     }
 
-    private var intervals: CGFloat { CGFloat(max(1,stops.count - 1)) }
-    private func at(_ fraction: CGFloat) -> Effort {
-        stops[Int((fraction * intervals).rounded())]
-    }
-    private var shown: Effort { drag.map(at) ?? effort }
-    private var position: CGFloat? {
-        drag ?? stops.firstIndex(of:effort).map { CGFloat($0) / intervals }
-    }
-    private var snap: Animation? { reduce ? nil : .snappy(duration:0.20,extraBounce:0.02) }
+    private var shown: Effort { origin == nil ? effort : Effort.dialValue(Int(position.rounded())) }
+    private var motion: Animation? { reduce ? nil : .snappy(duration:0.29,extraBounce:0.04) }
+    private var sign: CGFloat { direction == .rightToLeft ? -1 : 1 }
+    private var guided: Bool { shown.isFixed && !model.efforts.contains(shown) }
 
     var body: some View {
-        VStack(spacing:0) {
+        VStack(spacing:8) {
             header
             GeometryReader { proxy in
-                track(width:proxy.size.width)
+                let pitch = max(1,(proxy.size.width - 20) / CGFloat(Effort.dial.count))
+                EffortRing(position:position,manual:shown.isFixed,pitch:pitch,sign:sign,
+                           caption:min(16,caption))
+                    .contentShape(Capsule())
+                    .gesture(rotate(pitch:pitch))
             }
-            .frame(height:diameter + inset * 2)
-            .frost((diameter + inset * 2) / 2,readable:true)
-            .contentShape(Capsule())
+            .frame(height:76)
             .accessibilityElement(children:.ignore)
-            .accessibilityLabel("思考强度")
+            .accessibilityLabel("思考强度，五档循环")
             .accessibilityValue(shown.title)
-            .accessibilityHint("上下轻扫调整，或轻点强度标题选择默认和 AI 决定")
+            .accessibilityHint("上下轻扫逐档调整，也可以通过上方菜单选择")
             .accessibilityAdjustableAction { direction in
-                let current = stops.firstIndex(of:effort) ?? (stops.count / 2)
                 switch direction {
-                case .increment: select(stops[min(stops.count - 1,current + 1)])
-                case .decrement: select(stops[max(0,current - 1)])
+                case .increment: commit(position.rounded() + 1)
+                case .decrement: commit(position.rounded() - 1)
                 @unknown default: break
                 }
             }
         }
+        .overlay(alignment:.top) {
+            if guided {
+                Text("此档位通过提示词引导模型").font(.caption).foregroundStyle(.secondary)
+                    .offset(y:-18).allowsHitTesting(false)
+            }
+        }
         .frame(maxWidth:520)
-        .padding(.horizontal,28).padding(.bottom,2)
+        .padding(.horizontal,22).padding(.bottom,6)
         .background {
             ZStack {
                 if !solid { Rectangle().fill(.thinMaterial) }
@@ -79,6 +74,18 @@ struct EffortSelector: View {
             .ignoresSafeArea(.container,edges:.bottom)
             .allowsHitTesting(false)
         }
+        .onChange(of:touching) { _,down in
+            // A cancelled gesture must leave the stored preference untouched.
+            if !down, let start = origin {
+                origin = nil
+                withAnimation(motion) { position = start }
+            }
+        }
+        .onChange(of:effort) { _,value in
+            guard origin == nil else { return }
+            let next = nearest(value)
+            if next != position { withAnimation(motion) { position = next } }
+        }
         .sensoryFeedback(.selection,trigger:shown)
         .accessibilityElement(children:.contain)
         .accessibilityAddTraits(.isModal)
@@ -87,108 +94,153 @@ struct EffortSelector: View {
     }
 
     private var header: some View {
-        HStack(spacing:4) {
-            RoundAction(name:levels.isEmpty ? "sparkles" : "bolt",
-                        label:levels.isEmpty ? "AI 决定思考强度，可能额外计费" : "切到轻度",size:18) {
-                select(levels.first ?? .automatic)
+        HStack(spacing:12) {
+            Button(action:showModels) {
+                HStack(spacing:4) {
+                    Text(model.selectorShortName).lineLimit(1).truncationMode(.middle)
+                    Image(systemName:"chevron.right").font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.subheadline.weight(.medium))
+                .frame(minHeight:44).contentShape(Rectangle())
             }
-            .foregroundStyle(.secondary)
-            VStack(spacing:0) {
-                Menu {
-                    Section("AI 决定每轮会额外请求一次模型，可能计费") {
-                        ForEach(options) { option in
-                            Button { select(option) } label: {
-                                if effort == option { Label(option.title,systemImage:"checkmark") }
-                                else { Text(option.title) }
-                            }
+            .buttonStyle(.plain).accessibilityLabel("选择模型，" + model.selectorName)
+            Capsule().fill(.quaternary).frame(width:1,height:14).accessibilityHidden(true)
+            Menu {
+                Section("AI 决定每轮会额外请求一次模型，可能计费") {
+                    ForEach(Effort.allCases) { option in
+                        Button { select(option) } label: {
+                            if effort == option { Label(option.title,systemImage:"checkmark") }
+                            else { Text(option.title) }
                         }
                     }
-                } label: {
-                    Text(shown.title).font(.title3.bold())
-                        .foregroundStyle(contrast == .increased ? Color.accentColor : blue)
-                        .lineLimit(1).minimumScaleFactor(0.75).contentTransition(.opacity)
-                        .padding(.bottom,1)
-                        .frame(maxWidth:.infinity,minHeight:44,alignment:.bottom)
-                        .contentShape(Rectangle())
                 }
-                .menuIndicator(.hidden)
-                .accessibilityLabel("思考强度，" + shown.title)
-                .accessibilityHint("显示所有档位，包括默认和 AI 决定")
-                Button(action:showModels) {
-                    HStack(spacing:4) {
-                        Text(modelName).lineLimit(1).truncationMode(.middle)
-                        Image(systemName:"chevron.right").font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.subheadline).foregroundStyle(.primary.opacity(0.82))
-                    .padding(.top,1)
-                    .frame(maxWidth:.infinity,minHeight:44,alignment:.top)
-                    .contentShape(Rectangle())
+            } label: {
+                HStack(spacing:4) {
+                    Text(shown.isFixed ? "手动" : shown.title)
+                    Image(systemName:"chevron.down").font(.caption2.bold())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("选择模型，" + modelName)
+                .font(.subheadline.weight(.medium)).lineLimit(1)
+                .frame(minHeight:44).contentShape(Rectangle())
             }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            RoundAction(name:"arrow.counterclockwise",label:"恢复默认思考强度",size:18) {
-                select(.standard)
-            }
-            .foregroundStyle(.secondary)
+            .menuIndicator(.hidden).layoutPriority(1)
+            .accessibilityLabel("思考强度，" + shown.title)
+            .accessibilityHint("选择固定档位、默认或 AI 决定")
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    private func progress(_ value: DragGesture.Value,start: CGFloat,span: CGFloat) -> CGFloat {
-        var x = value.location.x - start
-        // Preserve the grab offset on the thumb. A tap elsewhere jumps to that point.
-        if let index = stops.firstIndex(of:effort) {
-            let origin = span * CGFloat(index) / intervals
-            if abs(value.startLocation.x - start - origin) <= diameter / 2 {
-                x = origin + value.translation.width
-            }
-        }
-        return min(1,max(0,x / span))
+    private func nearest(_ value: Effort) -> CGFloat {
+        position + Effort.dialOffset(index:Effort.dialIndex(value),position:position)
     }
 
-    private func track(width: CGFloat) -> some View {
-        let start = inset + diameter / 2
-        let span = max(1,width - start * 2)
-        let progress = position ?? 0.5
-        let distance = span * progress
-        let neutral = position == nil
-        return ZStack(alignment:.leading) {
-            Capsule().fill(blue)
-                .frame(width:diameter + distance,height:diameter)
-                .offset(x:inset).opacity(neutral ? 0 : 1)
-            ForEach(stops.indices,id:\.self) { index in
-                let fraction = CGFloat(index) / intervals
-                Circle()
-                    .fill(!neutral && fraction <= progress ? Color.white.opacity(0.22) : Color.primary.opacity(0.22))
-                    .frame(width:11,height:11)
-                    .offset(x:start + fraction * span - 5.5)
-            }
-            Circle().fill(.white)
-                .overlay {
-                    if neutral {
-                        Image(systemName:effort == .automatic ? "sparkles" : "minus")
-                            .font(.system(size:16,weight:.medium)).foregroundStyle(blue)
-                    }
-                }
-                .frame(width:thumb,height:thumb)
-                .shadow(color:.black.opacity(0.12),radius:3,y:1)
-                .offset(x:start + distance - thumb / 2)
-        }
-        .frame(width:width,height:diameter + inset * 2,alignment:.leading)
-        .animation(drag == nil ? snap : nil,value:position)
-        .contentShape(Capsule())
-        .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
-            .updating($drag) { value,current,transaction in
-                transaction.animation = nil
+    private func commit(_ target: CGFloat) {
+        let snapped = target.rounded()
+        origin = nil
+        withAnimation(motion) { position = snapped }
+        select(Effort.dialValue(Int(snapped)))
+    }
+
+    private func rotate(pitch: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance:0,coordinateSpace:.local)
+            .updating($touching) { _,active,_ in active = true }
+            .onChanged { value in
+                let dx = value.translation.width
+                guard origin != nil || abs(dx) >= 4 else { return }
+                var transaction = Transaction(animation:nil)
                 transaction.disablesAnimations = true
-                current = self.progress(value,start:start,span:span)
+                withTransaction(transaction) {
+                    let start = origin ?? position.rounded()
+                    origin = start
+                    position = start - sign * dx / pitch
+                }
             }
             .onEnded { value in
-                let final = self.progress(value,start:start,span:span)
-                select(at(final))
-            })
+                let dx = value.translation.width
+                if origin != nil || abs(dx) >= 4 {
+                    commit((origin ?? position.rounded()) - sign * dx / pitch)
+                } else if abs(value.translation.height) < 8 {
+                    let slot = (value.location.x - 10) / pitch
+                    let index = min(Effort.dial.count - 1,max(0,Int(slot)))
+                    commit(position.rounded() + sign * CGFloat(index - Effort.dial.count / 2))
+                }
+            }
+    }
+}
+
+// A single fixed lens stretches while adjacent icons cross the middle.
+// Only the ring interpolates per frame, without recreating the chat.
+private struct EffortRing: View, Animatable {
+    var position: CGFloat
+    let manual: Bool
+    let pitch: CGFloat
+    let sign: CGFloat
+    let caption: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+
+    var body: some View {
+        let dark = scheme == .dark
+        let stretch: CGFloat = reduce ? 0 : sin(CGFloat.pi * (position - position.rounded()))
+        let lensWidth = min(66,pitch * 0.96) + pitch * 0.62 * stretch * stretch
+        let lens = RoundedRectangle(cornerRadius:20,style:.continuous)
+        ZStack {
+            Capsule()
+                .fill(dark ? Color(white:0.095) : Color(white:0.955))
+                .overlay {
+                    if !solid {
+                        Capsule().fill(LinearGradient(colors:[.white.opacity(0.08),.clear,.black.opacity(0.05)],
+                                                      startPoint:.top,endPoint:.bottom))
+                    }
+                }
+                .overlay(Capsule().strokeBorder(.primary.opacity(dark ? 0.13 : 0.09),lineWidth:1))
+                .shadow(color:.black.opacity(solid ? 0 : 0.10),radius:7,y:3)
+            lens.fill(LinearGradient(colors:[Color(red:0.90,green:0.87,blue:1),
+                                             Color(red:0.73,green:0.69,blue:0.98)],
+                                     startPoint:.topLeading,endPoint:.bottomTrailing))
+                .overlay(lens.strokeBorder(.white.opacity(0.45),lineWidth:0.9))
+                .frame(width:lensWidth,height:62)
+                .shadow(color:.indigo.opacity(solid ? 0 : 0.20),radius:6,y:2)
+                .opacity(manual ? 1 : 0)
+            ForEach(Effort.dial.indices,id:\.self) { index in
+                mark(index:index)
+            }
+        }
+        .clipShape(Capsule())
+        .environment(\.layoutDirection,.leftToRight)
+    }
+
+    private func mark(index: Int) -> some View {
+        let shift = Effort.dialOffset(index:index,position:position)
+        let distance = abs(shift)
+        let focus = manual ? max(0,1 - distance * 1.75) : 0
+        let ink = manual && distance < 0.57 ? Color(red:0.13,green:0.10,blue:0.25) :
+            Color.primary.opacity(contrast == .increased ? 1 : 0.80)
+        let label: CGFloat = manual ? focus : 1
+        return ZStack {
+            HStack(alignment:.bottom,spacing:2.3) {
+                ForEach(Effort.dial.indices,id:\.self) { bar in
+                    Capsule().fill(ink.opacity(bar <= index ? 1 : 0.20))
+                        .frame(width:3,height:CGFloat(6 + 3 * bar))
+                }
+            }
+            .scaleEffect(0.88 + focus * 0.18)
+            .offset(y:-9 * label)
+            Text(Effort.dial[index].title)
+                .font(.system(size:caption,weight:.semibold))
+                .foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.8)
+                .opacity(Double(label)).offset(y:14)
+        }
+        .frame(width:pitch,height:58)
+        .offset(x:shift * pitch * sign)
+        .opacity(Double(min(1,max(0,(2.48 - distance) / 0.48))))
     }
 }
 
@@ -211,7 +263,7 @@ struct ModelSelectionSheet: View {
         for (index,profile) in models.enumerated() {
             let title = profile.selectorName
             if title == "默认" || (groups[title]?.count ?? 0) > 1 {
-                captions[profile.id] = "\(index + 1) · \(profile.model) · \(profile.host) · \(profile.style.rawValue)"
+                captions[profile.id] = "\(index + 1) · \(profile.model) · \(profile.style.rawValue)"
             }
         }
         details = captions

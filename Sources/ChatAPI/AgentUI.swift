@@ -76,7 +76,6 @@ struct AgentLibrary: View {
             guard state.draft.isEmpty,!state.writingMemory else { return }
             state.draft = example
         }
-        if let model = state.model { draft.effort = draft.preference(for:model) }
         state.setAgent(draft)
     }
 
@@ -93,8 +92,11 @@ struct AgentLibrary: View {
                         }.frame(minHeight:40).contentShape(Rectangle())
                     }
                     if let model = state.model {
-                        Picker("思考深度",selection:Binding(get:{ draft.preference(for:model) },set:{ draft.effort = $0 })) {
-                            ForEach(model.efforts) { Text($0.title).tag($0) }
+                        Picker("思考深度",selection:$draft.effort) {
+                            ForEach(Effort.allCases) { Text($0.title).tag($0) }
+                        }
+                        if !model.efforts.contains(draft.effort) {
+                            Text("当前接口通过提示词引导此档位。").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                 } footer: {
@@ -197,6 +199,8 @@ struct AgentReceipt: View {
                     Text("本轮请求的推理强度为「" + run.depth.title + "」。实际耗时由模型决定。")
                 } else if run.automaticDepth {
                     Text("通过提示让模型自行安排思考，未发送固定推理参数。")
+                } else if run.depth.isFixed {
+                    Text("本轮通过提示词引导「" + run.depth.title + "」强度，未发送固定推理参数。")
                 } else { Text("使用服务商默认推理设置。") }
             }
         }

@@ -113,12 +113,12 @@ final class ChatState: ObservableObject {
     }
 
     func effort(for profile: Profile) -> Effort {
-        chat.agent?.preference(for:profile) ?? profile.effort
+        chat.agent?.effort ?? profile.effort
     }
 
     func setEffort(_ value: Effort, for id: UUID) {
         guard !running, let profile = model, profile.id == id,
-              profile.efforts.contains(value), (chat.agent?.effort ?? profile.effort) != value else { return }
+              effort(for:profile) != value else { return }
         if var mode = chat.agent {
             mode.effort = value
             setAgent(mode)
@@ -375,7 +375,8 @@ final class ChatState: ObservableObject {
                     guard self.jobID == tag else { return }
                     self.chat.turns[index].agentRun = run
                     self.playback.begin(smooth:execution.stream)
-                    execution.effort = run.usedParameter ? run.depth : .standard
+                    // Manual levels without a native parameter use Wire's text guidance.
+                    execution.effort = (run.usedParameter || !run.automaticDepth) ? run.depth : .standard
                     instructions.append(run.instructions(profile:execution))
                 }
                 let wantsFiles = self.chat.turns[index].agentRun?.skillIDs.isEmpty == false
