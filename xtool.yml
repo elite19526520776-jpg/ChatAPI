@@ -1,0 +1,7 @@
+version: 1
+bundleID: app.lumodeer.chat.ios
+product: Lumo
+infoPath: Info.plist
+iconPath: Resources/AppIcon.png
+resources:
+  - Resources/PrivacyInfo.xcprivacy

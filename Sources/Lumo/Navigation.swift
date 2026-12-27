@@ -1,0 +1,168 @@
+import SwiftUI
+
+struct SidePanel: View {
+    @EnvironmentObject var state: ChatState
+    @State private var expanded = false
+    @State private var offset: CGFloat = 0
+    private var pins: [ThreadItem] { state.history.filter(\.pinned) }
+    private var recent: [ThreadItem] { state.history.filter { !$0.pinned } }
+
+    var body: some View {
+        ZStack(alignment:.bottom) {
+            Rectangle().fill(.ultraThickMaterial).ignoresSafeArea()
+                .overlay(LinearGradient(colors:[Color.primary.opacity(0.05),.clear,Color.paper.opacity(0.84)],startPoint:.leading,endPoint:.trailing).ignoresSafeArea())
+                .onTapGesture { state.sidebar = false }
+            ScrollView {
+                VStack(alignment:.leading,spacing:0) {
+                    SideLink(icon:"house",title:"首页") { state.sidebar = false }
+                    SideLink(icon:nil,title:"小鹿") { state.show(.deer) }
+                    SideLink(icon:"circle.grid.2x2",title:"更多") { state.show(.more) }
+                    if !pins.isEmpty || !state.library.projects.isEmpty {
+                        Text("置顶").font(.system(size:16,weight:.semibold)).padding(.top,34).padding(.bottom,14)
+                        let projects = state.library.projects
+                        ForEach(Array(projects.prefix(expanded ? projects.count : 2)),id:\.self) { name in
+                            Button { state.folder = name; state.show(.folder) } label: {
+                                Label(name,systemImage:"folder").lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).frame(height:48)
+                            }.contextMenu {
+                                Button { state.start(project:name) } label: { Label("在项目中新建聊天",systemImage:"square.and.pencil") }
+                            }
+                        }
+                        ForEach(Array(pins.prefix(expanded ? pins.count : max(0,2-projects.count)))) { item in row(item,pin:true) }
+                        if pins.count + projects.count > 2 {
+                            Button { expanded.toggle() } label: {
+                                Label(expanded ? "收起" : "查看全部",systemImage:expanded ? "chevron.up" : "chevron.down")
+                            }.foregroundStyle(.secondary).frame(height:48)
+                        }
+                    }
+                    Text("聊天").font(.system(size:16,weight:.semibold)).padding(.top,34).padding(.bottom,14)
+                    if recent.isEmpty && pins.isEmpty {
+                        Text("新对话会显示在这里").foregroundStyle(.secondary).font(.subheadline).padding(.vertical,16)
+                        if state.model == nil {
+                            Button("添加第一个模型") { state.show(.models) }.foregroundStyle(.blue).padding(.vertical,10)
+                        }
+                    }
+                    ForEach(recent) { item in row(item,pin:false) }
+                }
+                .padding(.horizontal,28).padding(.top,24).padding(.bottom,100)
+                .buttonStyle(.plain).frame(maxWidth:.infinity,alignment:.leading)
+            }
+            .scrollIndicators(.hidden)
+            .mask(LinearGradient(stops:[.init(color:.black,location:0.88),.init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom))
+            HStack {
+                Button { state.start() } label: {
+                    Label("新建",systemImage:"square.and.pencil").font(.system(size:16,weight:.semibold))
+                        .foregroundStyle(.white).padding(.horizontal,20).frame(height:48)
+                        .background(LinearGradient(colors:[Color(red:0.33,green:0.72,blue:1),.blue.opacity(0.85)],startPoint:.topLeading,endPoint:.bottomTrailing),in:Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.45),lineWidth:1))
+                }.buttonStyle(.plain)
+                Spacer()
+                HStack(spacing:14) {
+                    RoundAction(name:"magnifyingglass",label:"搜索聊天",size:21) { state.show(.search) }
+                    RoundAction(name:"gearshape",label:"设置",size:21) { state.show(.settings) }
+                }.padding(.horizontal,4).frame(height:48).frost(25)
+            }.padding(.horizontal,37).padding(.bottom,8)
+        }
+        .overlay(alignment:.trailing) {
+            Button { state.sidebar = false } label: {
+                Image(systemName:"xmark").font(.system(size:16,weight:.medium)).foregroundStyle(.secondary).frame(width:44,height:44)
+            }.accessibilityLabel("关闭侧栏").frame(maxHeight:.infinity,alignment:.top).padding(.top,6).padding(.trailing,12)
+        }
+        .offset(x:offset)
+        .simultaneousGesture(DragGesture(minimumDistance:18).onChanged { drag in
+            if abs(drag.translation.width) > abs(drag.translation.height) { offset = min(0,drag.translation.width) }
+        }.onEnded { drag in
+            if drag.translation.width < -65 { state.sidebar = false }
+            withAnimation(.snappy) { offset = 0 }
+        })
+    }
+
+    private func row(_ item: ThreadItem,pin: Bool) -> some View {
+        Button { state.open(item) } label: {
+            HStack(spacing:10) {
+                if item.locked { Image(systemName:"lock").font(.body) }
+                else if pin { Image(systemName:"pin") }
+                Text(item.shownTitle).lineLimit(1)
+                Spacer(minLength:0)
+            }.frame(height:48).contentShape(Rectangle())
+        }
+    }
+}
+
+struct SideLink: View {
+    let icon: String?
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action:action) {
+            HStack(spacing:17) {
+                Group {
+                    if let icon { Image(systemName:icon) }
+                    else { DeerMark() }
+                }.frame(width:26,height:26)
+                Text(title)
+            }.font(.system(size:22,weight:.semibold)).frame(height:56).contentShape(Rectangle())
+        }
+    }
+}
+
+struct ChatMenu: View {
+    @EnvironmentObject var state: ChatState
+    var body: some View {
+        GeometryReader { bounds in
+            ZStack(alignment:.topTrailing) {
+                Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { state.menu = false }
+                ViewThatFits(in:.vertical) {
+                    contents
+                    ScrollView { contents }.scrollIndicators(.hidden)
+                }
+                .frame(width:min(bounds.size.width-32,251))
+                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:35,style:.continuous))
+                .background(Color.paper.opacity(0.62),in:RoundedRectangle(cornerRadius:35,style:.continuous))
+                .clipShape(RoundedRectangle(cornerRadius:35,style:.continuous))
+                .overlay(RoundedRectangle(cornerRadius:35,style:.continuous).stroke(.primary.opacity(0.2),lineWidth:0.5))
+                .shadow(color:.black.opacity(0.12),radius:20,y:8)
+                .padding(.trailing,27).padding(.top,3).padding(.bottom,12)
+            }
+        }
+    }
+
+    private var contents: some View {
+        VStack(alignment:.leading,spacing:0) {
+            action("square.and.pencil","新聊天") { state.start() }
+                .padding(.bottom,9)
+            Divider().padding(.horizontal,18)
+            Button {
+                state.menu = false; state.newTitle = state.chat.title; state.askTitle = true
+            } label: {
+                Text(state.chat.title).font(.system(size:13,weight:.medium)).foregroundStyle(.secondary)
+                    .lineLimit(1).padding(.horizontal,21).frame(maxWidth:.infinity,alignment:.leading).frame(height:39)
+            }.accessibilityLabel("重命名聊天")
+            ShareLink(item:state.chat.exported) { label("square.and.arrow.up","分享") }
+            if !state.temporary {
+                action("pin",state.chat.pinned ? "取消置顶" : "置顶") {
+                    state.chat.pinned.toggle(); state.record(touch:false); state.menu = false
+                }
+                Button { state.show(.project) } label: { label("folder","添加到项目",chevron:true) }
+                action(state.chat.locked ? "lock.open" : "lock",state.chat.locked ? "解除锁定" : "锁定聊天") { state.toggleLock() }
+            }
+            action("paperclip","已上传的文件") { state.show(.files) }
+            action("magnifyingglass","在聊天中查找") { state.show(.find) }
+            if !state.temporary {
+                action("archivebox",state.chat.archived ? "取消归档" : "归档") { state.archive() }
+            }
+            action("trash","删除") { state.menu = false; state.confirmDelete = true }.foregroundStyle(.red)
+        }.buttonStyle(.plain).padding(.vertical,12)
+    }
+
+    private func action(_ icon: String,_ title: String,perform: @escaping () -> Void) -> some View {
+        Button(action:perform) { label(icon,title) }
+    }
+    private func label(_ icon: String,_ title: String,chevron: Bool = false) -> some View {
+        HStack(spacing:14) {
+            Image(systemName:icon).font(.system(size:17,weight:.medium)).frame(width:20)
+            Text(title).font(.system(size:16.5)).lineLimit(1).minimumScaleFactor(0.82)
+            Spacer(minLength:0)
+            if chevron { Image(systemName:"chevron.right").font(.system(size:13,weight:.semibold)) }
+        }.padding(.horizontal,29).frame(height:42).contentShape(Rectangle())
+    }
+}

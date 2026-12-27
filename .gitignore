@@ -1,0 +1,5 @@
+.build/
+.bsp/
+xtool/
+.swiftpm/
+.DS_Store
