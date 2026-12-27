@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct ChatAPIApp: App {
@@ -6,6 +7,21 @@ struct ChatAPIApp: App {
     var body: some Scene {
         WindowGroup {
             RootScreen(state:state,speech:state.speech)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .background {
+                    // Paint through the safe areas without moving any controls.
+                    // The extra point covers rounding at the snapshot boundary.
+                    ChatBackdrop()
+                        .background(WindowPaper())
+                        .padding(.vertical,-1)
+                        .ignoresSafeArea(.all,edges:.all)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transaction { transaction in
+                            transaction.animation = nil
+                            transaction.disablesAnimations = true
+                        }
+                }
                 .environmentObject(state)
                 .preferredColorScheme(state.tint)
                 .environment(\.clearChatGlass,state.library.clearGlass == true)
@@ -13,9 +29,46 @@ struct ChatAPIApp: App {
     }
 }
 
+private extension UIColor {
+    static func chatPaper(dark: Bool) -> UIColor {
+        UIColor(white:dark ? 0.067 : 0.985,alpha:1)
+    }
+}
+
+// Keep the owning scene opaque during window resizes and background snapshots.
+// This view is never installed in the keyboard or another scene's window.
+private struct WindowPaper: UIViewRepresentable {
+    @Environment(\.colorScheme) private var scheme
+
+    final class BackingView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            syncWindow()
+        }
+
+        func syncWindow() {
+            guard let window, let color = backgroundColor else { return }
+            if window.backgroundColor != color { window.backgroundColor = color }
+        }
+    }
+
+    func makeUIView(context: Context) -> BackingView {
+        let view = BackingView(frame:.zero)
+        view.isOpaque = true
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .chatPaper(dark:scheme == .dark)
+        return view
+    }
+
+    func updateUIView(_ view: BackingView,context: Context) {
+        let color = UIColor.chatPaper(dark:scheme == .dark)
+        if view.backgroundColor != color { view.backgroundColor = color }
+        view.syncWindow()
+    }
+}
+
 extension Color {
-    static let paper = Color(uiColor:UIColor { $0.userInterfaceStyle == .dark ?
-        UIColor(white:0.067,alpha:1) : UIColor(white:0.985,alpha:1) })
+    static let paper = Color(uiColor:UIColor { .chatPaper(dark:$0.userInterfaceStyle == .dark) })
     static let bubble = Color(uiColor:UIColor { $0.userInterfaceStyle == .dark ?
         UIColor(red:0.09,green:0.21,blue:0.3,alpha:1) :
         UIColor(red:0.918,green:0.965,blue:0.995,alpha:1) })
@@ -166,11 +219,6 @@ struct RootScreen: View {
 
     private var surface: some View {
         ZStack {
-            ChatBackdrop().ignoresSafeArea().allowsHitTesting(false)
-                .transaction { transaction in
-                    transaction.animation = nil
-                    transaction.disablesAnimations = true
-                }
             // Give scrolling content an actual viewport between the glass bars.
             // The backdrop alone can extend under system controls and the keyboard.
             VStack(spacing:0) {
