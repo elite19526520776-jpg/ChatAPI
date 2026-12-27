@@ -10,6 +10,7 @@ enum AnswerBlock: Equatable {
     case preparing(VisualSpec.Kind)
     case picture(String,String)
     case loadingPicture
+    case writingFile(String,Bool)
     case quote(String)
 
     static func parse(_ text: String, live: Bool) -> [AnswerBlock] {
@@ -51,13 +52,19 @@ enum AnswerBlock: Equatable {
                 }
             }
             if line.hasPrefix("\u{60}\u{60}\u{60}") || line.hasPrefix("~~~") {
-                let fence = String(line.prefix(3))
+                let fence = line.prefix(while:{ $0 == line.first })
                 flush()
-                let language = String(line.dropFirst(3)).trimmed
+                let language = String(line.dropFirst(fence.count)).trimmed
                 i += 1
                 let start = i
-                while i < lines.count && !lines[i].trimmed.hasPrefix(fence) { i += 1 }
-                if live && i == lines.count,let kind = VisualSpec.format(language) {
+                while i < lines.count {
+                    let candidate = lines[i].trimmed
+                    if candidate.hasPrefix(fence) && candidate.allSatisfy({ $0 == fence.first }) { break }
+                    i += 1
+                }
+                if live,let name = ReplyFiles.namedFence(language) {
+                    blocks.append(.writingFile(name,i < lines.count))
+                } else if live && i == lines.count,let kind = VisualSpec.format(language) {
                     blocks.append(.preparing(kind))
                 } else {
                     blocks.append(fenced(language,lines[start..<i].joined(separator:"\n"),closed:i < lines.count))
@@ -155,16 +162,19 @@ struct LiveDocument {
             }
             let trimmed = line.trimmed
             let starts = trimmed.hasPrefix("\u{60}\u{60}\u{60}") || trimmed.hasPrefix("~~~")
-            if language == nil ? starts : trimmed.hasPrefix(fence) {
+            let closes = trimmed.hasPrefix(fence) && trimmed.allSatisfy { $0 == fence.first }
+            if language == nil ? starts : closes {
                 if let language {
                     if code.last == "\n" { code.removeLast() }
-                    fixed.append(.fenced(language,code,closed:true))
+                    if let name = ReplyFiles.namedFence(language) {
+                        fixed.append(.writingFile(name,true))
+                    } else { fixed.append(.fenced(language,code,closed:true)) }
                     self.language = nil
                     code = ""
                 } else {
                     commitParagraph()
-                    fence = String(trimmed.prefix(3))
-                    language = String(trimmed.dropFirst(3))
+                    fence = String(trimmed.prefix(while:{ $0 == trimmed.first }))
+                    language = String(trimmed.dropFirst(fence.count)).trimmed
                 }
             } else if language != nil {
                 code += line + "\n"
@@ -177,6 +187,7 @@ struct LiveDocument {
         }
         // Completed code lines need no further Markdown scanning on each frame.
         if let language {
+            if let name = ReplyFiles.namedFence(language) { return fixed + [.writingFile(name,false)] }
             if let kind = VisualSpec.format(language) { return fixed + [.preparing(kind)] }
             let closing = line.trimmed.hasPrefix(fence)
             return fixed + [.code(language,closing ? code : code + line)]
@@ -268,6 +279,16 @@ private struct AnswerSection: View, Equatable {
             VisualCard(spec:spec).id(spec)
         case let .picture(source,caption):
             AnswerPicture(source:.link(source),caption:caption).id(source)
+        case let .writingFile(name,closed):
+            HStack(spacing:12) {
+                Image(systemName:"doc.text.fill").font(.title2).foregroundStyle(.blue)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    if closed { Text("等待回复完成").font(.caption).foregroundStyle(.secondary) }
+                    else { ShimmerLabel(title:"正在写入文件") }
+                }
+            }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                .background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:16))
         case .loadingPicture:
             ShimmerLabel(title:"正在接收图片").frame(minHeight:76)
         case let .preparing(kind):

@@ -22,21 +22,24 @@ struct ReplyContent: View {
         let thought = live ? frame.thought : (turn.thought ?? "")
         let time = live ? frame.seconds : turn.thinkingSeconds
         let images = live ? frame.images : (turn.generatedImages ?? [])
-        let starting = live && source.isEmpty && images.isEmpty && !frame.drawing
+        let files = live ? frame.files : (turn.outputFiles ?? [])
+        let starting = live && source.isEmpty && images.isEmpty && !frame.drawing && !frame.creatingFile && files.isEmpty
         VStack(alignment:.leading,spacing:15) {
             if starting || !thought.isEmpty || (time ?? 0) >= 5 {
                 ThinkingRow(thought:thought,seconds:time,waiting:starting,
                             searching:frame.searching,searchLabel:frame.searchLabel,expanded:$expanded)
                     .transition(.opacity)
             }
+            if live && frame.creatingFile { ShimmerLabel(title:"正在处理文件") }
             if live && frame.drawing { ShimmerLabel(title:"正在生成图片") }
             if !source.isEmpty {
                 RichReply(source:source,liveBlocks:live ? frame.blocks : nil,trail:frame.trail)
                     .equatable().transition(.opacity)
-                if live && frame.waiting && !frame.drawing {
+                if live && frame.waiting && !frame.drawing && !frame.creatingFile {
                     ShimmerLabel(title:frame.searching ? frame.searchLabel : "正在思考",web:frame.searching)
                 }
             }
+            ForEach(files) { file in DocumentCard(file:file) }
             ForEach(images.indices,id:\.self) { index in
                 AnswerPicture(source:.bytes(images[index]),caption:"生成图片 \(index + 1)")
             }

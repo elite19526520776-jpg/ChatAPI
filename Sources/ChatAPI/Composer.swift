@@ -52,7 +52,7 @@ struct Composer: View {
                 Menu {
                     if !state.writingMemory {
                         Button { photos = true } label: { Label("选择照片",systemImage:"photo") }
-                        Button { document = true } label: { Label("添加文本文件",systemImage:"doc") }
+                        Button { document = true } label: { Label("添加文件",systemImage:"doc") }
                     }
                     Button { state.show(.models) } label: { Label("模型管理",systemImage:"cpu") }
                     Button { state.show(.web) } label: { Label("联网搜索设置",systemImage:"globe") }
@@ -177,19 +177,53 @@ struct Composer: View {
                 } catch { state.problem = error.localizedDescription }
             }
         }
-        .fileImporter(isPresented:$document,allowedContentTypes:[.text,.plainText,.json,.sourceCode,.commaSeparatedText,.xml,.data]) { result in
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let file = try FileHandle(forReadingFrom:url)
-                defer { try? file.close() }
-                let data = try file.read(upToCount:262145) ?? Data()
-                guard data.count <= 262144, let text = String(data:data,encoding:.utf8), !text.isEmpty, !text.contains("\0")
-                else { throw AppError("请使用不超过 256 KB 的非空 UTF-8 文本，例如 TXT、Markdown 或代码文件。") }
-                state.append(PayloadFile(name:url.lastPathComponent,text:text))
-            } catch { state.problem = error.localizedDescription }
+        .fileImporter(isPresented:$document,allowedContentTypes:[.data]) { result in
+            guard case .success(let url) = result else {
+                if case .failure(let error) = result,(error as NSError).code != NSUserCancelledError {
+                    state.problem = error.localizedDescription
+                }
+                return
+            }
+            let id = state.chat.id
+            importing = true
+            Task {
+                defer { importing = false }
+                do {
+                    let file = try await Task.detached { try Self.readFile(url) }.value
+                    if state.chat.id == id { state.append(file) }
+                } catch { if state.chat.id == id { state.problem = error.localizedDescription } }
+            }
         }
+    }
+
+    nonisolated private static func readFile(_ url: URL) throws -> PayloadFile {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = ReplyFile.safeName(url.lastPathComponent)
+        let ext = (name as NSString).pathExtension.lowercased()
+        let isPhoto = ReplyFile.pictures.contains(ext)
+        let isDocument = ReplyFile.office[ext] != nil
+        let limit = isPhoto || isDocument ? ReplyFile.byteLimit : 262144
+        let file = try FileHandle(forReadingFrom:url)
+        defer { try? file.close() }
+        var data = Data()
+        while let part = try file.read(upToCount:65536),!part.isEmpty {
+            guard data.count + part.count <= limit else {
+                throw AppError(limit == 262144 ? "请使用 256 KB 以内的文本，或 12 MB 以内的 PDF、Office 文档和图片。" : "单个文件请控制在 12 MB 以内。")
+            }
+            data.append(part)
+        }
+        guard !data.isEmpty else { throw AppError("无法添加空文件。") }
+        if isPhoto {
+            var photo = try Self.photo(data)
+            photo.name = (name as NSString).deletingPathExtension + ".jpg"
+            return photo
+        }
+        if isDocument { return PayloadFile(name:name,document:data) }
+        guard let text = String(data:data,encoding:.utf8),!text.contains("\0") else {
+            throw AppError("支持 PDF、Word、Excel、PowerPoint、图片和 UTF-8 文本。")
+        }
+        return PayloadFile(name:name,text:text)
     }
 
     @ViewBuilder private var modelControl: some View {
@@ -247,18 +281,27 @@ struct Composer: View {
 struct FileBadge: View {
     let item: PayloadFile
     var remove: (() -> Void)?
+    @State private var selected: ReplyFile?
     var body: some View {
         HStack(spacing:8) {
-            if let data = item.jpeg,let image = UIImage(data:data) {
-                Image(uiImage:image).resizable().scaledToFill().frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:9))
-            } else {
-                Image(systemName:"doc.text").font(.title3).foregroundStyle(.blue)
-                Text(item.name).font(.callout).lineLimit(1).truncationMode(.middle).frame(maxWidth:170,alignment:.leading)
-            }
+            Button { selected = item.preview } label: {
+                HStack(spacing:8) {
+                    if let data = item.jpeg,let image = UIImage(data:data) {
+                        Image(uiImage:image).resizable().scaledToFill().frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:9))
+                    } else {
+                        Image(systemName:"doc.text").font(.title3).foregroundStyle(.blue)
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(item.name).font(.callout).lineLimit(1).truncationMode(.middle)
+                            Text("轻点预览").font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth:170,alignment:.leading)
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("预览 " + item.name)
             if let remove {
                 Button(action:remove) { Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }
                     .accessibilityLabel("移除附件")
             }
         }.padding(7).background(.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
+            .fullScreenCover(item:$selected) { file in DocumentViewer(file:file) }
     }
 }

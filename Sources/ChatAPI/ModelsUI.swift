@@ -107,6 +107,7 @@ struct ModelEditor: View {
                             profile.webSearch = nil
                             profile.reasoningSummary = nil
                             profile.imageGeneration = nil
+                            profile.fileGeneration = nil
                             profile.visualGuidance = nil
                             profile.useTemperature = false
                             secret = ""
@@ -172,6 +173,9 @@ struct ModelEditor: View {
                 Text("适合对比、趋势、公式和流程说明。会附加简短的格式提示，已有回答始终可以预览。")
                     .font(.caption).foregroundStyle(.secondary)
                 if profile.style == .responses {
+                    Toggle("允许模型生成文件",isOn:Binding(get:{ profile.fileGeneration == true },set:{ profile.fileGeneration = $0 }))
+                    Text("使用服务商的代码解释器制作 PDF、表格、演示文稿等，并从当前接口取回文件。服务商需支持此工具，可能额外计费。")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("允许模型调用图片生成工具",isOn:Binding(get:{ profile.imageGeneration == true },set:{ profile.imageGeneration = $0 }))
                     Text("需要服务商支持 image_generation，调用可能额外计费。图片保存在本机普通对话中。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -227,7 +231,7 @@ struct ModelEditor: View {
                 if !options.contains(profile.effort) { profile.effort = .standard }
             }
             .onChange(of:profile.style) { _,style in
-                if style != .responses { profile.imageGeneration = nil }
+                if style != .responses { profile.imageGeneration = nil; profile.fileGeneration = nil }
             }
             .onChange(of:profile) { _,_ in if !working && loaded { notice = "" } }
             .onChange(of:secret) { _,_ in if !working && loaded { notice = "" } }
@@ -278,7 +282,8 @@ struct ModelEditor: View {
                     config.prompt = ""
                     config.webSearch = false
                     config.imageGeneration = false
-                    _ = try await Client.answer(config,key:key,turns:[Turn(user:true,text:"只回复 OK")],persona:"") { _ in }
+                    config.fileGeneration = false
+                    _ = try await Client.answer(config,key:key,turns:[Turn(user:true,text:"只回复 OK")],persona:"",receiveFiles:false) { _ in }
                     guard !Task.isCancelled, profile == snapshot, key == secret else { return }
                     success = true; notice = "模型已返回文字，连接成功。"
                 } else {

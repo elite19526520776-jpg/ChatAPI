@@ -157,7 +157,7 @@ struct ChatMenu: View {
                 Button { state.show(.project) } label: { label("folder","添加到项目",chevron:true) }
                 action(state.chat.locked ? "lock.open" : "lock",state.chat.locked ? "解除锁定" : "锁定聊天") { state.toggleLock() }
             }
-            action("paperclip","已上传的文件") { state.show(.files) }
+            action("paperclip","聊天文件") { state.show(.files) }
             action("magnifyingglass","在聊天中查找") { state.show(.find) }
             if !state.temporary {
                 action("archivebox",state.chat.archived ? "取消归档" : "归档") { state.archive() }

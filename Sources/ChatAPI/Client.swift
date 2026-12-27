@@ -25,7 +25,7 @@ enum Client {
     }
 
     static func answer(_ config: Profile, key: String, turns: [Turn], persona: String,
-                       decideSearch: Bool = false,
+                       decideSearch: Bool = false,receiveFiles: Bool = true,
                        update: @escaping @MainActor (Wire.Part) -> Void) async throws -> String {
         try Task.checkCancellation()
         let system = decideSearch ? persona + "\n\n" + SearchDecision.instructions : persona
@@ -38,7 +38,8 @@ enum Client {
         var output = ""
         func publish(_ part: Wire.Part) async {
             if !part.piece.isEmpty || !part.thought.isEmpty || part.searching != nil ||
-                !part.sources.isEmpty || part.drawing != nil || !part.images.isEmpty {
+                !part.sources.isEmpty || part.drawing != nil || !part.images.isEmpty ||
+                part.creatingFile != nil || !part.files.isEmpty {
                 await update(part)
             }
         }
@@ -58,7 +59,67 @@ enum Client {
         if reader.cutShort {
             throw AppError("连接提前结束，可重新生成。")
         }
-        guard reader.hasImages || !output.trimmed.isEmpty else { throw AppError("没有收到可显示的文字或图片，请检查接口协议、图片大小或流式输出设置。") }
+        if receiveFiles {
+            var files = reader.files
+            output = files.extract(from:output)
+            if !files.items.isEmpty {
+                await update(Wire.Part(creatingFile:true))
+                var completed = [ReplyFile]()
+                var room = ReplyFile.totalLimit - files.items.reduce(0) { $0 + ($1.data?.count ?? 0) }
+                for var file in files.items {
+                    try Task.checkCancellation()
+                    if file.data == nil && file.fileID != nil {
+                        do {
+                            let request = try file.request(profile:config,key:key)
+                            file = try await download(request,file:file,limit:min(room,ReplyFile.byteLimit))
+                            room -= file.data?.count ?? 0
+                        } catch {
+                            try Task.checkCancellation()
+                            file.issue = (error as? AppError)?.text ?? "文件下载失败，请检查网络后重新生成"
+                        }
+                    }
+                    file.containerID = nil
+                    file.fileID = nil
+                    completed.append(file)
+                }
+                try Task.checkCancellation()
+                await update(Wire.Part(files:completed,creatingFile:false))
+                return output
+            }
+        }
+        guard reader.hasImages || !output.trimmed.isEmpty else { throw AppError("没有收到可显示的文字、图片或文件，请检查接口协议、附件大小或流式输出设置。") }
         return output
+    }
+
+    static func download(_ request: URLRequest,file: ReplyFile,limit: Int = ReplyFile.byteLimit) async throws -> ReplyFile {
+        guard limit > 0 else { throw AppError("本轮文件总大小超过 20 MB") }
+        let (bytes,response) = try await session.bytes(for:request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse,http.statusCode == 200 else {
+            throw AppError("文件无法取回，可能已过期或接口未支持下载")
+        }
+        let mime = response.mimeType?.lowercased()
+        guard (mime != "text/html" || ["html","htm"].contains(file.ext)) &&
+              (mime != "application/json" || file.ext == "json") else {
+            throw AppError("下载地址未返回对应的文件")
+        }
+        let sizeError = AppError(limit == ReplyFile.byteLimit ? "文件超过 12 MB" : "本轮文件总大小超过 20 MB")
+        guard response.expectedContentLength <= Int64(limit) else { throw sizeError }
+        var data = Data()
+        if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
+        for try await byte in bytes {
+            guard data.count < limit else { throw sizeError }
+            data.append(byte)
+            if data.count % 16384 == 0 { try Task.checkCancellation() }
+        }
+        guard !data.isEmpty else { throw AppError("文件内容为空") }
+        var received = file
+        received.inferExtension(mime)
+        if received.ext == "pdf" && !data.prefix(1024).contains(Data("%PDF-".utf8)) {
+            throw AppError("返回的文件不是有效 PDF")
+        }
+        received.data = data
+        received.issue = nil
+        return received
     }
 }

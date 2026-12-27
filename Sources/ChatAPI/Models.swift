@@ -72,6 +72,17 @@ struct Profile: Identifiable, Codable, Equatable {
     var webSearch: Bool?
     var reasoningSummary: Bool?
     var imageGeneration: Bool?
+    var fileGeneration: Bool?
+    func filePrompt(for question: String) -> String {
+        let tool = style == .responses && fileGeneration == true
+        let requested = question.range(of:#"(?i)(文件|导出|下载|另存|文档|演示文稿|电子表格|生成.{0,12}表格|\b(?:file|download|export|document|excel|word|powerpoint)\b|pdf|docx?|pptx?|xlsx?|csv|\.md\b|\.html\b|\.txt\b)"#,options:.regularExpression) != nil
+        guard tool || visualEnabled || requested else { return "" }
+        return """
+        仅在用户明确要求交付文件时使用以下规则。\(tool ? "可用 Python 工具生成实际文件并返回文件链接，尤其是 PDF、Office 和压缩包。" : "")
+        文本文件可直接输出围栏，首行写三个反引号紧跟 file 和空格、带扩展名的文件名，例如 file 报告.md。下一行开始写完整内容，独占一行的相同围栏结束。可使用四个反引号包裹含代码块的文档。
+        不要用文本冒充二进制文件，不要编造下载链接。没有实际文件工具时，可提供 Markdown、HTML 或 CSV 文件并说明格式。
+        """
+    }
     var visualGuidance: Bool?
     var prompt = ""
     static let astra = "gpt-6.3-astra"
@@ -138,6 +149,7 @@ struct PayloadFile: Codable, Identifiable, Equatable {
     var name: String
     var text: String?
     var jpeg: Data?
+    var document: Data?
 }
 
 struct Citation: Identifiable, Codable, Equatable {
@@ -166,6 +178,7 @@ struct Turn: Identifiable, Codable, Equatable {
     var skippedSearch: Bool?
     // Output-only media. Never serialize it as a user upload or title prompt.
     var generatedImages: [Data]?
+    var outputFiles: [ReplyFile]?
     // A receipt only references the local memory. It never contains a second copy.
     var memoryID: UUID?
     var memoryDate: Date?
@@ -241,6 +254,7 @@ struct Library: Codable {
     // Missing in archives created before 1.2.
     var clearGlass: Bool?
     var autoTitle: Bool?
+    var autoPreviewFiles: Bool?
     var defaultSearch: SearchMode?
     var preferredSearch: SearchMode { defaultSearch ?? .automatic }
     var personalization: Personalization?

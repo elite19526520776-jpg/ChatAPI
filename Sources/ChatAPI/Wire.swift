@@ -22,13 +22,14 @@ enum Wire {
         guard !config.model.trimmed.isEmpty else { throw AppError("请先填写模型 ID。") }
         let system = [config.prompt.trimmed, persona.trimmed].filter { !$0.isEmpty }.joined(separator: "\n")
         let style = config.style
-        var messages: [Object] = turns.compactMap { turn in
+        var messages: [Object] = try turns.compactMap { turn in
             guard turn.memoryID == nil else { return nil }
             let text = turn.sentText
             let photos = turn.files.compactMap(\.jpeg)
-            guard !text.isEmpty || !photos.isEmpty else { return nil }
+            let documents = turn.files.filter { $0.document != nil }
+            guard !text.isEmpty || !photos.isEmpty || !documents.isEmpty else { return nil }
             var item: Object = ["role": turn.user ? "user" : "assistant", "content": text]
-            if !photos.isEmpty {
+            if !photos.isEmpty || !documents.isEmpty {
                 var parts = [Object]()
                 if !text.isEmpty {
                     parts.append(["type": style == .responses ? "input_text" : "text", "text": text])
@@ -41,6 +42,23 @@ enum Wire {
                     case .responses: parts.append(["type":"input_image", "image_url":url])
                     case .messages:
                         parts.append(["type":"image", "source":["type":"base64", "media_type":"image/jpeg", "data":b64]])
+                    }
+                }
+                for file in documents {
+                    let ext = (file.name as NSString).pathExtension.lowercased()
+                    guard let data = file.document,let mime = ReplyFile.office[ext] else { throw AppError("附件格式不支持。") }
+                    guard style == .responses || ext == "pdf" else {
+                        throw AppError("发送 Office 文档需要支持文件输入的 Responses 接口。也可以改用 PDF。")
+                    }
+                    let base64 = data.base64EncodedString()
+                    let payload = "data:" + mime + ";base64," + base64
+                    switch style {
+                    case .responses:
+                        parts.append(["type":"input_file","filename":file.name,"file_data":payload])
+                    case .chat:
+                        parts.append(["type":"file","file":["filename":file.name,"file_data":payload]])
+                    case .messages:
+                        parts.append(["type":"document","source":["type":"base64","media_type":mime,"data":base64]])
                     }
                 }
                 item["content"] = parts
@@ -62,9 +80,12 @@ enum Wire {
             if config.effort != .standard { reasoning["effort"] = config.effort.rawValue }
             if config.reasoningSummary == true { reasoning["summary"] = "auto" }
             if !reasoning.isEmpty { body["reasoning"] = reasoning }
-            var tools: [[String:String]] = []
+            var tools: [Object] = []
             if config.webSearch == true { tools.append(["type":"web_search"]) }
             if config.imageGeneration == true { tools.append(["type":"image_generation"]) }
+            if config.fileGeneration == true {
+                tools.append(["type":"code_interpreter","container":["type":"auto"]])
+            }
             if !tools.isEmpty { body["tools"] = tools }
         case .messages:
             body["messages"] = messages
@@ -110,6 +131,8 @@ enum Wire {
         var contentIndex = 0
         var finalText = false
         var messageParts: [String]?
+        var files: [ReplyFile] = []
+        var creatingFile: Bool?
     }
 
     private static func image(_ block: Object,into result: inout Part) {
@@ -153,7 +176,7 @@ enum Wire {
             switch block["type"] as? String {
             case "thinking", "reasoning", "reasoning_text", "summary_text":
                 result.thought += extractText(block["summary"] ?? block["thinking"] ?? block["text"] ?? block["content"])
-            case "redacted_thinking": continue
+            case "redacted_thinking","file","output_file","file_url","file_path","container_file_citation","document": continue
             case "chart","echarts","chartjs","mermaid","svg","html","latex","math":
                 if let kind = block["type"] as? String { result.piece += visual(block,kind:kind) }
             case "image_generation_call", "image", "image_url", "output_image":
@@ -176,6 +199,7 @@ enum Wire {
 
     private static func citations(_ object: Object, depth: Int = 0) -> [Citation] {
         guard depth < 6 else { return [] }
+        if let type = object["type"] as? String,["file","output_file","file_url","file_path","container_file_citation","document"].contains(type) { return [] }
         var items: [Citation] = []
         if let raw = object["url"] as? String, let url = URL(string:raw),
            url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
@@ -201,6 +225,7 @@ enum Wire {
         }
         var result = try parse(dict)
         result.sources = citations(dict)
+        result.files = ReplyFiles.collect(dict)
         return result
     }
 
@@ -227,6 +252,9 @@ enum Wire {
         let index = dict["output_index"] as? Int ?? 0
         let partIndex = dict["content_index"] as? Int ?? 0
         switch type {
+        case "response.code_interpreter_call.in_progress","response.code_interpreter_call.interpreting":
+            return Part(creatingFile:true)
+        case "response.code_interpreter_call.completed": return Part(creatingFile:false)
         case "response.image_generation_call.in_progress", "response.image_generation_call.generating":
             return Part(drawing:true)
         case "response.output_item.added", "response.output_item.done":
@@ -327,6 +355,8 @@ struct EventReader {
     private var images: [Data] = []
     private var drawing: Bool?
     private(set) var hasImages = false
+    private(set) var files = ReplyFiles()
+    private var creatingFile: Bool?
     private var separateMessage = false
     private var thought = ""
     private var search: Bool?
@@ -341,9 +371,9 @@ struct EventReader {
     }
 
     mutating func packet(_ text: String) -> Wire.Part {
-        defer { search = nil; citations = []; images = []; drawing = nil }
+        defer { search = nil; citations = []; images = []; drawing = nil; creatingFile = nil }
         return Wire.Part(piece:text,thought:takeThought(),done:done,searching:search,sources:citations,
-                         images:images,drawing:drawing)
+                         images:images,drawing:drawing,creatingFile:creatingFile)
     }
 
     private mutating func appendPart(_ text: String,output: Int,index: Int,final: Bool) -> String {
@@ -361,6 +391,8 @@ struct EventReader {
 
     private mutating func consume(_ event: Wire.Part) -> String {
         done = event.done
+        if let active = event.creatingFile { creatingFile = active }
+        for file in event.files { files.insert(file) }
         if let value = event.searching { search = value }
         if hasText && (event.newMessage || event.searching == true) { separateMessage = true }
         for link in event.sources where visited.count < 32 {

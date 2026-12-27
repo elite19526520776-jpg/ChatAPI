@@ -6,6 +6,7 @@ enum ConversationTitle {
         var titleModel = profile
         titleModel.webSearch = false
         titleModel.imageGeneration = false
+        titleModel.fileGeneration = false
         titleModel.reasoningSummary = false
         titleModel.effort = .standard
         titleModel.useTemperature = false
@@ -17,7 +18,7 @@ enum ConversationTitle {
         例如，用户说「请帮我设计一个图片，名字叫 chatau 的应用图标」，输出「设计应用图标」。
         """
         let excerpt = "首个问题：\(question.prefix(700))\n回答节选：\(reply.prefix(320))"
-        let response = try await Client.answer(titleModel,key:key,turns:[Turn(user:true,text:excerpt)],persona:"") { _ in }
+        let response = try await Client.answer(titleModel,key:key,turns:[Turn(user:true,text:excerpt)],persona:"",receiveFiles:false) { _ in }
         try Task.checkCancellation()
         var text = response.trimmed
         if let prefix = ["标题：","标题:","对话标题：","会话标题："].first(where:{ text.hasPrefix($0) }) {

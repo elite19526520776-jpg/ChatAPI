@@ -85,6 +85,9 @@ struct RootScreen: View {
                 surface
             }
         }
+        .fullScreenCover(item:$state.automaticPreview) { file in
+            DocumentViewer(file:file)
+        }
         .sheet(item:$state.panel,onDismiss:{ state.speech.stopAll(); state.memoryDraft = "" }) { panel in
             Sheets(panel:panel)
                 .environment(\.clearChatGlass,state.library.clearGlass == true)

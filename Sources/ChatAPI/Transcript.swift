@@ -344,7 +344,8 @@ private struct Reply: View {
             if !streaming,let sources = turn.sources,!sources.isEmpty {
                 SourceLinks(sources:sources,engine:turn.searchEngine).buttonStyle(.plain).foregroundStyle(.secondary)
             }
-            if !streaming && turn.text.isEmpty && turn.generatedImages?.isEmpty == false && isLast {
+            if !streaming && turn.text.isEmpty && turn.note == nil && isLast &&
+                (turn.generatedImages?.isEmpty == false || turn.outputFiles?.isEmpty == false) {
                 Button("重新生成") { state.send(again:true) }.font(.subheadline)
             }
             if !streaming && !turn.text.isEmpty {

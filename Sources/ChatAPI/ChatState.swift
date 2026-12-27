@@ -13,6 +13,7 @@ final class ChatState: ObservableObject {
     @Published var draft = ""
     @Published var files: [PayloadFile] = []
     @Published var panel: Panel?
+    @Published var automaticPreview: ReplyFile?
     @Published var more = false
     @Published var sidebar = false
     @Published var menu = false
@@ -131,6 +132,7 @@ final class ChatState: ObservableObject {
         let perform = { [weak self] in
             guard let self else { return }
             self.stop()
+            self.automaticPreview = nil
             self.speech.stopAll()
             self.draft = ""
             self.files = []
@@ -198,6 +200,7 @@ final class ChatState: ObservableObject {
 
     func reset() {
         stop()
+        automaticPreview = nil
         speech.stopAll()
         more = false; menu = false; sidebar = false; panel = nil
         queuedChange = nil; confirmReplace = false
@@ -304,7 +307,7 @@ final class ChatState: ObservableObject {
         jobID = tag
         playback.begin(smooth:config.stream)
         running = true
-        let persona = [library.instructions(for:chat,temporary:temporary),config.visualPrompt]
+        let persona = [library.instructions(for:chat,temporary:temporary),config.visualPrompt,config.filePrompt(for:question)]
             .filter { !$0.isEmpty }.joined(separator:"\n\n")
         let index = chat.turns.count
         chat.turns.append(Turn(user:false,text:"",model:config.label,searchedWeb:false,
@@ -323,6 +326,11 @@ final class ChatState: ObservableObject {
                 self.chat.turns[index].text = response
                 if self.panel == .voice { self.speech.read(response) }
                 self.scheduleTitle(config:requestedModel,key:key)
+                if self.library.autoPreviewFiles != false, self.panel == nil, !self.menu, !self.sidebar,
+                   !self.more, !self.confirmReplace, self.draft.isEmpty, self.files.isEmpty,
+                   UIApplication.shared.applicationState == .active {
+                    self.automaticPreview = self.chat.turns[index].outputFiles?.first(where:{ $0.canAutoPreview })
+                }
             } catch {
                 guard self.jobID == tag else { return }
                 self.chat.turns[index] = self.playback.finish(self.chat.turns[index])

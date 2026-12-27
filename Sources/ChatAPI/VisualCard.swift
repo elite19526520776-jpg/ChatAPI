@@ -152,7 +152,7 @@ private struct VisualDetail: View {
     }
 }
 
-private struct LocalVisual: UIViewRepresentable {
+struct LocalVisual: UIViewRepresentable {
     let spec: VisualSpec
     let width: CGFloat
     let dark: Bool

@@ -50,7 +50,7 @@ struct MoreScreen: View {
                 tile("小鹿人设","person.crop.circle.fill",.purple) { state.show(.deer) }
                 tile("个性化","slider.horizontal.3",.pink) { state.show(.personalize) }
                 tile("记忆","brain.head.profile",.indigo) { state.show(.memories) }
-                tile("聊天附件","paperclip",.green) { state.show(.files) }
+                tile("聊天文件","paperclip",.green) { state.show(.files) }
                 tile("设置","gearshape.fill",.gray) { state.show(.settings) }
             }
             .padding(.horizontal,20).padding(.vertical,22)
@@ -102,6 +102,14 @@ struct Preferences: View {
                 NavigationLink { WebSettings() } label: { Label("联网搜索",systemImage:"globe") }
             }
             Section {
+                Toggle("生成后直接预览文件",isOn:Binding(get:{ state.library.autoPreviewFiles != false },set:{
+                    state.library.autoPreviewFiles = $0
+                    state.save()
+                }))
+            } footer: {
+                Text("收到文件后自动打开第一份可预览的文件。外部链接需要手动加载。")
+            }
+            Section {
                 Toggle("模型自动命名对话",isOn:Binding(get:{ state.library.autoTitle != false },set:state.setAutomaticTitles))
             } footer: {
                 Text("首轮回答完成后，用当前模型概括中文标题，例如「设计应用图标」。会额外发送一次首轮问答节选，可能计费。保留手动标题，跳过临时和锁定聊天。")
@@ -113,7 +121,7 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.4.0")
+                LabeledContent("ChatAPI",value:"1.5.0")
                 Text("独立的第三方模型客户端。仅使用你自己填写的服务地址和 API Key。").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("设置")
@@ -268,18 +276,22 @@ struct FindScreen: View {
 struct Uploaded: View {
     @EnvironmentObject var state: ChatState
     var body: some View {
-        let files = state.chat.turns.flatMap(\.files)
-        List(files) { file in
-            NavigationLink {
-                ScrollView {
-                    if let data = file.jpeg,let image = UIImage(data:data) {
-                        Image(uiImage:image).resizable().scaledToFit().padding()
-                    } else { Text(file.text ?? "").textSelection(.enabled).padding() }
-                }.navigationTitle(file.name).navigationBarTitleDisplayMode(.inline)
-            } label: { FileBadge(item:file) }
+        let sent = state.chat.turns.flatMap(\.files)
+        let received = state.chat.turns.flatMap { $0.outputFiles ?? [] }
+        List {
+            if !received.isEmpty {
+                Section("模型返回") {
+                    ForEach(received.reversed()) { file in DocumentCard(file:file,inList:true) }
+                }
+            }
+            if !sent.isEmpty {
+                Section("我上传的") {
+                    ForEach(sent.reversed()) { file in DocumentCard(file:file.preview,inList:true) }
+                }
+            }
         }.overlay {
-            if files.isEmpty { ContentUnavailableView("这段聊天还没有附件",systemImage:"paperclip") }
-        }.navigationTitle("已上传的文件")
+            if sent.isEmpty && received.isEmpty { ContentUnavailableView("这段聊天还没有文件",systemImage:"folder") }
+        }.navigationTitle("聊天文件")
     }
 }
 

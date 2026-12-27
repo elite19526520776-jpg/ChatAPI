@@ -7,6 +7,8 @@ struct LiveFrame {
     var seconds: Int?
     var searching = false
     var drawing = false
+    var creatingFile = false
+    var files: [ReplyFile] = []
     var images: [Data] = []
     var searchLabel = "正在搜索网页"
     var blocks: [AnswerBlock] = []
@@ -68,6 +70,8 @@ final class StreamPlayback: ObservableObject {
 
     func receive(_ packet: Wire.Part) {
         dirty = true
+        if let creating = packet.creatingFile { frame.creatingFile = creating }
+        if !packet.files.isEmpty { frame.files = packet.files }
         if let drawing = packet.drawing { frame.drawing = drawing }
         for data in packet.images where !frame.images.contains(data) && frame.images.count < 4 {
             frame.images.append(data)
@@ -187,6 +191,7 @@ final class StreamPlayback: ObservableObject {
             completed.thinkingSeconds = time
         }
         completed.sources = sources.isEmpty ? nil : sources
+        completed.outputFiles = frame.files.isEmpty ? nil : frame.files
         completed.generatedImages = frame.images.isEmpty ? nil : frame.images
         return completed
     }
