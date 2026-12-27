@@ -75,6 +75,8 @@ enum PictureSource: Hashable {
 struct AnswerPicture: View {
     let source: PictureSource
     let caption: String
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var appeared = false
     @State private var picture: UIImage?
     @State private var remoteData: Data?
     @State private var failure: String?
@@ -92,11 +94,13 @@ struct AnswerPicture: View {
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
             if let picture {
-                Button { expanded = true } label: {
+                PreviewTrigger(isPicture:true,action:{ expanded = true }) {
                     Image(uiImage:picture).resizable().scaledToFit()
                         .frame(maxWidth:.infinity,maxHeight:520)
                         .clipShape(RoundedRectangle(cornerRadius:17))
-                }.buttonStyle(.plain).accessibilityLabel(title + "，轻点放大")
+                }
+                .transition(.opacity)
+                .accessibilityLabel(title + "，轻点放大")
                 HStack {
                     Text(title).lineLimit(2)
                     Spacer()
@@ -120,7 +124,9 @@ struct AnswerPicture: View {
                     }
                     Spacer(minLength:0)
                     if !source.remote || source.address != nil {
-                        Button(failure == nil ? "加载" : "重试") { failure = nil; attempt += 1 }
+                        PreviewTrigger(isPicture:true,action:{ failure = nil; attempt += 1 }) {
+                            Text(failure == nil ? "加载" : "重试").foregroundStyle(.blue).frame(minWidth:44,minHeight:44)
+                        }
                             .fixedSize().font(.subheadline.weight(.medium))
                     }
                     Button {
@@ -156,7 +162,11 @@ struct AnswerPicture: View {
                 try Task.checkCancellation()
                 aspect = image.size.width / image.size.height
                 if source.remote { remoteData = bytes }
-                if nearby || expanded { picture = image }
+                if nearby || expanded {
+                    let fade = !appeared && !reduce
+                    appeared = true
+                    withAnimation(fade ? .easeOut(duration:0.35) : nil) { picture = image }
+                }
             } catch {
                 if !Task.isCancelled { failure = (error as? AppError)?.localizedDescription ?? "无法加载图片" }
             }

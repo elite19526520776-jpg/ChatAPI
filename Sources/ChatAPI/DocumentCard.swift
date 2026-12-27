@@ -99,10 +99,10 @@ struct DocumentCard: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:9) {
-            Button {
+            PreviewTrigger(isPicture:file.isPicture,action:{
                 if file.data != nil { selected = file }
                 else if external != nil { fetching = true; problem = nil }
-            } label: {
+            }) {
                 VStack(alignment:.leading,spacing:11) {
                     if !inList,let sample {
                         Text(verbatim:sample).font(.system(.footnote,design:.monospaced))

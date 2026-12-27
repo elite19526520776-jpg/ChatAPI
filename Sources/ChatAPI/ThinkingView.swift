@@ -43,7 +43,10 @@ struct ReplyContent: View {
                     .transition(.opacity)
             }
             if live && frame.creatingFile { ShimmerLabel(title:"正在处理文件") }
-            if live && frame.drawing { ShimmerLabel(title:"正在生成图片") }
+            if live && frame.drawing {
+                ImageGenerationView(status:frame.imageStatus ?? "正在生成图片")
+                    .transition(.opacity)
+            }
             if !source.isEmpty {
                 RichReply(source:source,liveBlocks:live ? frame.blocks : nil,trail:frame.trail)
                     .equatable().transition(.opacity)
@@ -57,6 +60,7 @@ struct ReplyContent: View {
             }
         }
         .frame(maxWidth:.infinity,alignment:.leading)
+        .animation(reduce ? nil : .easeInOut(duration:0.25),value:live && frame.drawing)
         .animation(reduce ? nil : .easeOut(duration:0.16),value:starting)
         .animation(reduce ? nil : .easeInOut(duration:0.16),value:frame.searching)
     }

@@ -32,6 +32,8 @@ struct ReplyFile: Codable, Identifiable, Equatable {
     static let downloads = textTypes.union(office.keys).union(pictures).union(["zip","7z","rar","tar","gz","pages","numbers","key","epub","mp3","wav","m4a","mp4","mov"])
     var ext: String { (name as NSString).pathExtension.lowercased() }
     var isText: Bool { plainText == true || Self.textTypes.contains(ext) }
+    var isPicture: Bool { Self.pictures.contains(ext) || ext == "svg" }
+    var shouldAutoOpen: Bool { canAutoPreview && !isPicture }
     var canAutoPreview: Bool {
         data != nil && (isText || Self.pictures.contains(ext) || Self.office[ext] != nil ||
             ["pages","numbers","key","mp4","mov","mp3","m4a","wav"].contains(ext))

@@ -7,6 +7,8 @@ struct LiveFrame {
     var seconds: Int?
     var searching = false
     var drawing = false
+    var imageStatus: String?
+    var generatedArtwork = false
     var creatingFile = false
     var files: [ReplyFile] = []
     var images: [Data] = []
@@ -61,6 +63,15 @@ final class StreamPlayback: ObservableObject {
         frame.planning = label
     }
 
+    func generatingImage(_ status: String) {
+        var next = frame
+        next.planning = nil
+        next.imageStatus = status
+        next.generatedArtwork = true
+        next.drawing = true
+        frame = next
+    }
+
     func startSearch(_ engine: SearchEngine) {
         searching = true
         frame.searchLabel = engine == .google ? "正在搜索 Google" : "Google 暂不可用，正在搜索 Bing"
@@ -77,10 +88,14 @@ final class StreamPlayback: ObservableObject {
         dirty = true
         if let creating = packet.creatingFile { frame.creatingFile = creating }
         if !packet.files.isEmpty { frame.files = packet.files }
-        if let drawing = packet.drawing { frame.drawing = drawing }
+        if let drawing = packet.drawing {
+            if drawing { frame.generatedArtwork = true }
+            frame.drawing = drawing
+        }
         for data in packet.images where !frame.images.contains(data) && frame.images.count < 4 {
             frame.images.append(data)
             frame.drawing = false
+            frame.imageStatus = nil
         }
         if let active = packet.searching {
             searching = active
@@ -192,7 +207,7 @@ final class StreamPlayback: ObservableObject {
         completed.text = frame.text
         if !frame.thought.trimmed.isEmpty { completed.thought = frame.thought.trimmed }
         let time = firstText ?? elapsed
-        if frame.planning == nil && !(completed.searchedWeb == true && sources.isEmpty) &&
+        if frame.planning == nil && !frame.generatedArtwork && !(completed.searchedWeb == true && sources.isEmpty) &&
             (completed.thought != nil || time >= 5) {
             completed.thinkingSeconds = time
         }

@@ -109,7 +109,7 @@ struct Preferences: View {
                     state.save()
                 }))
             } footer: {
-                Text("收到文件后自动打开第一份可预览的文件。外部链接需要手动加载。")
+                Text("自动打开第一份可预览的非图片文件。图片仅在轻点时打开，外部链接需要手动加载。")
             }
             Section {
                 Toggle("模型自动命名对话",isOn:Binding(get:{ state.library.autoTitle != false },set:state.setAutomaticTitles))
@@ -123,7 +123,7 @@ struct Preferences: View {
                 Text("普通聊天和附件加密保存在此设备。发送时，当前会话的上下文和附件会提交给所选接口。临时聊天不写入本机历史，服务商仍可能保留请求。")
             }
             Section("关于") {
-                LabeledContent("ChatAPI",value:"1.7.0")
+                LabeledContent("ChatAPI",value:"1.7.1")
                 Text("ChatAPI 与 ChatGPT 没有任何关系。")
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal:false,vertical:true)

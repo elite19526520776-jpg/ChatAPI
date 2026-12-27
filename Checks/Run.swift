@@ -61,6 +61,14 @@ import FoundationNetworking
             let old = try JSONDecoder().decode(Library.self,from:JSONEncoder().encode(Library()))
             check(old.media == nil && MediaSettings().enabled.isEmpty,"migration defaults")
         }
+        // Keep thumbnails and explicit activation independent of automatic presentation.
+        for ext in ReplyFile.pictures.union(["svg"]) {
+            let file = ReplyFile(name:"photo." + ext.uppercased(),data:Data([1]))
+            check(file.isPicture && !file.shouldAutoOpen,"tap-only pictures")
+        }
+        check(ReplyFile(name:"image.png",data:Data([1])).canAutoPreview,"inline thumbnail eligibility")
+        check(ReplyFile(name:"film.mp4",data:Data([1])).shouldAutoOpen,"video preview unchanged")
+        check(!ReplyFile(name:"report.pdf").shouldAutoOpen,"no automatic external download")
         var p = Profile(root:"https://example.org/proxy/v1/chat/completions/",model:"my-model")
         let photo = PayloadFile(name:"image.jpg",jpeg:Data([1,2,3]))
         let file = PayloadFile(name:"日志.txt",text:"中文文本")

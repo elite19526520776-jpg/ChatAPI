@@ -429,7 +429,7 @@ final class ChatState: ObservableObject {
                 if self.library.autoPreviewFiles != false, self.panel == nil, !self.menu, !self.sidebar, !self.trackingHistory, !self.takingPhoto,
                    !self.more, !self.confirmReplace, self.draft.isEmpty, self.files.isEmpty,
                    UIApplication.shared.applicationState == .active {
-                    self.automaticPreview = self.chat.turns[index].outputFiles?.first(where:{ $0.canAutoPreview })
+                    self.automaticPreview = self.chat.turns[index].outputFiles?.first(where:{ $0.shouldAutoOpen })
                 }
             } catch {
                 guard self.jobID == tag else { return }
@@ -495,7 +495,8 @@ final class ChatState: ObservableObject {
         do {
             result = try await MediaClient.generate(proposal.kind,service:service,key:secret,prompt:prompt) { [weak self] text in
                 guard let self, self.jobID == tag else { return }
-                self.playback.plan(text)
+                if proposal.kind == .image { self.playback.generatingImage(text) }
+                else { self.playback.plan(text) }
             }
         } catch let error as AppError { throw error }
         catch {

@@ -260,14 +260,12 @@ private struct UserText: View {
                         .foregroundStyle(Color.bubbleInk)
                         .padding(.vertical,12).padding(.horizontal,16)
                         .background(Color.bubble.opacity(flying ? 0 : 1),in:RoundedRectangle(cornerRadius:23,style:.continuous))
-                }
-            }
-            .contextMenu {
-                if !turn.text.isEmpty {
-                    Button { UIPasteboard.general.string = turn.text } label: { Label("复制",systemImage:"doc.on.doc") }
-                    if canSave {
-                        Button { state.prepareMemory(turn.text) } label: { Label("保存到记忆",systemImage:"brain.head.profile") }
-                    }
+                        .contextMenu {
+                            Button { UIPasteboard.general.string = turn.text } label: { Label("复制",systemImage:"doc.on.doc") }
+                            if canSave {
+                                Button { state.prepareMemory(turn.text) } label: { Label("保存到记忆",systemImage:"brain.head.profile") }
+                            }
+                        }
                 }
             }
             .scaleEffect(flying ? 0.96 : 1,anchor:.leading)

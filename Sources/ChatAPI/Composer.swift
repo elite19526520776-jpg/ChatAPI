@@ -428,7 +428,8 @@ struct FileBadge: View {
     @State private var selected: ReplyFile?
     var body: some View {
         HStack(spacing:8) {
-            Button { selected = item.preview } label: {
+            PreviewTrigger(isPicture:item.jpeg != nil || item.preview.isPicture,
+                           action:{ selected = item.preview }) {
                 HStack(spacing:8) {
                     if let data = item.jpeg,let image = UIImage(data:data) {
                         Image(uiImage:image).resizable().scaledToFill().frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:9))
